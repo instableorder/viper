@@ -166,7 +166,7 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     for (viper::app::Departure& d : viper::app::departures({}, {}, nullptr)) {
         schedule.push_back(std::move(d.line));
     }
-    viper::app::Menu menu{context, data, std::move(schedule), theatre};
+    viper::app::Menu menu{context, data, schedule, theatre};
     menu.show_main();
     camera.shoot("main_menu");
     press(context, Rml::Input::KI_DOWN);
@@ -178,8 +178,10 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     camera.shoot("main_menu-problem");
     menu.show_pause("18:42", "12:27");
     camera.shoot("pause");
-    menu.show_cover();
+    menu.show_cover(&schedule.back());
     camera.shoot("cover");
+    menu.show_cover(nullptr);
+    camera.shoot("cover-unnamed");
     menu.show_main();
     menu.show_map();
     const Rml::Vector2i size = context.GetDimensions();

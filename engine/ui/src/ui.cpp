@@ -17,15 +17,13 @@ struct Font {
     const char* family;
     int weight;
 };
-constexpr std::array<Font, 8> kFonts{{
+constexpr std::array<Font, 6> kFonts{{
     {"b612/B612-Regular.ttf", "B612", 400},  // also stands in for glyphs the others lack
     {"b612/B612-Bold.ttf", "B612", 700},
     {"barlow/BarlowSemiCondensed-Medium.ttf", "Barlow", 500},
     {"barlow/BarlowSemiCondensed-SemiBold.ttf", "Barlow", 600},
     {"montserrat/Montserrat-wght.ttf", "Montserrat", 700},
     {"montserrat/Montserrat-wght.ttf", "Montserrat", 800},
-    {"routed-gothic/routed-gothic.ttf", "Routed Gothic", 400},
-    {"routed-gothic/routed-gothic-wide.ttf", "Routed Gothic Wide", 400},
 }};
 
 }  // namespace

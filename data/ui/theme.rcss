@@ -1,6 +1,5 @@
 /* The colours, and nothing else. The rules are in engine/ui/README.md. */
 body {
-    /* Paper and night. */
     --paper: #e8e3d7;        /* the desk */
     --paper-high: #f5f2ea;   /* what lies on it; lettering at night */
     --paper-low: #d6d0c1;
@@ -18,20 +17,4 @@ body {
     --go-bright: #ffc14f;    /* the same with the mouse or the keys on it */
     --red: #d8452f;          /* what cannot be taken back */
     --bright: #ffffff;       /* what the mouse or the keys are on */
-
-    /* The jet's panels: the screens that are not in the new look yet. */
-    --black: #0b0b0a;        /* windows, and the gaps between bays */
-    --console: #262523;      /* the panels' paint */
-    --edge-light: #42403c;   /* upper and left edge of what stands out */
-    --edge-dark: #131312;    /* lower and right edge */
-    --key: #4a4946;
-    --key-hover: #5b5a56;
-    --key-light: #6b6964;    /* upper and left edge of a key */
-    --white: #e9e5da;        /* lettering, and what is lit */
-    --green: #5fd676;        /* ready */
-    --green-plate: #14301b;
-    --green-edge: #0a1a0e;
-    --amber: #f0b03c;        /* caution */
-    --amber-plate: #3a2a0c;
-    --amber-edge: #1d1505;
 }

@@ -9,9 +9,9 @@ laid out and styled like web pages. Dear ImGui stays for developer tools
 * `viper::ui::Ui` owns RmlUi's lifetime and its context, loads the fonts and
   feeds SDL3 events to it (RmlUi's own `RmlUi_Platform_SDL.cpp`).
 * What the screens show and do is the app's: `apps/viper/menu.*` has the main
-  menu, the pause menu, the map and the cover while a flight loads, each a document bound
-  to the data model `menu`. The class needs only a context, so the game, the tool
-  below and `tests/unit/test_menu.cpp` run the same code.
+  menu, the pause menu, the map and the cover while a flight loads, each a document
+  bound to the data model `menu`. The class needs only a context, so the game, the
+  tool below and `tests/unit/test_menu.cpp` run the same code.
 * `<map>` (`map_element.hpp`) draws the map of the theatre from `engine/map`: the
   ground, grid and runways, and with `show()` marks and courses, such as those of a
   flight. A coarser tile fills in for one that is not painted yet. `look="night"` has
@@ -20,10 +20,10 @@ laid out and styled like web pages. Dear ImGui stays for developer tools
   `Renderer::ui_render_interface()`: one `ui` pass on the window, above the
   HUD, below the debug UI, included in screenshots. New textures go up within that
   pass, so nothing waits for the GPU.
-* Screens live in `data/ui/`: colours in `theme.rcss`, parts in `paper.rcss` (and in
-  `kit.rcss` those of the old look), and a document for each screen. Fonts are in
-  `data/fonts/`. `tools/ui/make_images.py` makes the images: the contour lines from the
-  baked theatre, and `shapes.png`, one sheet of white shapes that the styles colour.
+* Screens live in `data/ui/`: colours in `theme.rcss`, parts in `kit.rcss`,
+  and a document for each screen. Fonts are in `data/fonts/`. `tools/ui/make_images.py`
+  makes the images: the contour lines from the baked theatre, and `shapes.png`, one
+  sheet of white shapes that the styles colour.
 * `viper_ui_shot` (`tests/ui/`) draws every screen, and a page with every part
   of the kit, to `screenshots/ui-*.png` in the build directory, without a GPU, once
   as in a window of 1920 x 1080 and once as in one of 960 x 600. It
@@ -40,10 +40,11 @@ A pilot's desk: paper with contour lines and indigo ink, and on it a window into
 night with the map. On the desk one chooses, in the window one sees what was chosen.
 
 1. Two grounds. Paper (`--paper`) carries menus and lists in ink; night (`--night`)
-   carries the map and the flight that is selected, in periwinkle and white. Nothing
-   else has a ground of its own.
+   carries the map and the flight that is selected, in periwinkle and white. Between
+   them there is only the slab of ink that carries the ribbons.
 2. One accent, amber (`--go`): the key that begins the flight, a mark on what is
-   selected, and the enemy on the map. Never for decoration. Red is for warnings.
+   selected, and the enemy on the map. Never for decoration. Red is for what cannot
+   be taken back.
 3. Selected means inverted: ink with white lettering on paper.
 4. Flat: no shadows, glow, gradients or blur. Paper sheets may let a little of the
    contour lines through. Corners are square or cut, never round, but for the pill
@@ -53,16 +54,13 @@ night with the map. On the desk one chooses, in the window one sees what was cho
    plans (`map::Look`).
 6. On the map the route comes first: white, 3dp. The ground stays darker than it, the
    grid is the faintest line. Labels stand clear of the route.
-7. The jet's words and units: STPT, ALT FT, HDG, NM, Z. A position
-   as on the DED, N 36°14.2'; at a line of the grid 116°00'W.
+7. The jet's words and units: STPT, ALT FT, HDG, NM, Z. A position as on the DED,
+   N 36°14.2'; at a line of the grid 116°00'W.
 8. No text below 16dp: the smallest that stayed readable in a picture shrunk to a
    headset's resolution (20 pixels per degree; not tried in a headset yet).
 
 Names and titles are set in Montserrat, longer text in Barlow Semi Condensed, values
-in B612.
-
-The pause menu, the cover and the map's panel still have parts of the old look, the
-jet's panels (`kit.rcss`). They are to be moved over.
+in B612. Over the world, as in the pause menu, there is only the slab with its ribbons.
 
 ## What to know about RmlUi
 

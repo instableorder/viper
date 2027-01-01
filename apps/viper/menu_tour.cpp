@@ -29,11 +29,15 @@ constexpr Key kKeys[] = {
     {Screen::Main, kEnter, SDL_KMOD_LALT},
     {Screen::Main, kEnter, SDL_KMOD_LALT},
     {Screen::Main, kEnter},
-    // Controls, back, resume.
+    // Controls, back, the map, back, resume.
     {Screen::None, kEsc},
+    {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
     {Screen::Pause, kEsc},
+    {Screen::Pause, kDown},
+    {Screen::Pause, kEnter},
+    {Screen::Map, kEsc},
     {Screen::Pause, kEsc},
     // End the flight.
     {Screen::None, kEsc},
@@ -49,6 +53,7 @@ constexpr Key kKeys[] = {
     {Screen::None, SDLK_F5},
     {Screen::None, kEsc},
     {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
     {Screen::Pause, kEsc},
     {Screen::Pause, kDown},
@@ -60,6 +65,7 @@ constexpr Key kKeys[] = {
     {Screen::Main, kDown},
     {Screen::Main, kEnter},
     {Screen::None, kEsc},
+    {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kEnter},

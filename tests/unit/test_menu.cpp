@@ -241,9 +241,9 @@ VIPER_TEST("menu: the pause menu begins at Resume, and Esc is Resume") {
     rig.menu.show_pause("18:42", "12:27");
     CHECK(rig.press({kEnter}) == Choice::Resume);
     CHECK(rig.press({kEsc}) == Choice::Resume);
+    CHECK(rig.press({kDown, kEnter}) == Choice::Map);
     CHECK(rig.press({kDown, kEnter}) == Choice::Controls);
     CHECK(rig.press({kDown, kEnter}) == Choice::Again);
-    CHECK(rig.press({kDown, kEnter}) == Choice::Map);
     CHECK(rig.press({kDown, kEnter}) == Choice::End);
     rig.menu.close();
     rig.menu.show_pause("18:43", "13:00");
@@ -252,9 +252,21 @@ VIPER_TEST("menu: the pause menu begins at Resume, and Esc is Resume") {
 
 VIPER_TEST("menu: under the cover there is nothing to choose") {
     Rig rig;
-    rig.menu.show_cover();
+    const viper::app::ScheduledFlight flight = Rig::offered()[2];
+    rig.menu.show_cover(&flight);
     CHECK(rig.visible());
     CHECK(rig.press({kEnter, kEsc, kDown, kEnter}) == Choice::None);
+}
+
+VIPER_TEST("menu: the cover names the flight if it is one of the menu's") {
+    Rig rig;
+    const viper::app::ScheduledFlight flight = Rig::offered()[2];
+    rig.menu.show_cover(&flight);
+    (void)rig.ui.context->Update();
+    CHECK(rig.text_of("h1") == "Viper 31");
+    rig.menu.show_cover(nullptr);
+    (void)rig.ui.context->Update();
+    CHECK(rig.find("h1").empty());
 }
 
 VIPER_TEST("menu: out of sight, a menu stays open") {

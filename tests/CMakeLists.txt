@@ -338,7 +338,7 @@ if(TARGET viper::ui)
   add_test(NAME ui_screens
     COMMAND viper_ui_shot ${PROJECT_SOURCE_DIR}/data ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test
             ${CMAKE_BINARY_DIR}/screenshots
-            ${CMAKE_CURRENT_SOURCE_DIR}/ui/parts.rml ${CMAKE_CURRENT_SOURCE_DIR}/ui/paper_parts.rml)
+            ${CMAKE_CURRENT_SOURCE_DIR}/ui/parts.rml)
 endif()
 
 # --- First-playable flight (M7) -------------------------------------------------

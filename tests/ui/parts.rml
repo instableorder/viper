@@ -2,47 +2,62 @@
 <head>
     <title>Every part of the kit</title>
     <link type="text/rcss" href="../../data/ui/theme.rcss"/>
+    <link type="text/rcss" href="../../data/ui/shapes.rcss"/>
     <link type="text/rcss" href="../../data/ui/kit.rcss"/>
     <style>
-        body { background-color: var(--black); }
-        #bays { position: absolute; left: 60dp; top: 60dp; width: 1000dp; display: flex; gap: 3dp; }
-        #bays console { flex: 1; }
-        #bays console > .gap { height: 14dp; }
-        .counters { display: flex; gap: 12dp; }
-        .counters .counter { flex: 1; }
-        .stpt { width: 34dp; }
-        .name { flex: 1; }
-        .feet { width: 70dp; text-align: right; }
+        .icons { position: absolute; left: 424dp; top: 34dp; display: flex; gap: 14dp; }
+        .icons .icon { image-color: var(--ink); }
+        .list { position: absolute; left: 424dp; top: 90dp; width: 560dp; height: 330dp; padding-right: 12dp; overflow: hidden auto; }
+        .window { position: absolute; left: 1056dp; top: 64dp; width: 820dp; height: 700dp; }
+        .card { position: absolute; left: 424dp; top: 460dp; width: 300dp; }
+        .card key { margin-top: 14dp; }
+        .head { padding: 30dp 40dp 14dp 40dp; }
+        .view { height: 200dp; }
+        .below { padding: 20dp 40dp; }
+        @media (max-width: 1599dp) { .icons, .list, .card { left: 324dp; } .list { width: 420dp; } .window { left: 772dp; width: 480dp; } }
     </style>
 </head>
 <body>
-    <div id="bays">
-        <console>
-            <legend><div class="left"/><span>Keys</span><div class="right"/></legend>
-            <div class="keys"><key class="lit">Lit</key><key>Dark</key></div>
-            <div class="gap"/>
-            <key>Alone</key>
-            <div class="gap"/>
-            <div class="guard"><key>Guarded</key></div>
-            <div class="gap"/>
-            <plate>Ready</plate>
-            <div class="gap"/>
-            <plate class="caution">Caution</plate>
-        </console>
-        <console>
-            <legend><div class="left"/><span>Windows</span><div class="right"/></legend>
-            <div class="counters">
-                <div class="counter"><span class="name">Time Z</span><win>18:30</win></div>
-                <div class="counter"><span class="name">Wind</span><win>300/15</win></div>
-            </div>
-            <div class="gap"/>
-            <div class="columns"><span class="stpt">Stpt</span><span class="name"/><span class="feet">Alt ft</span></div>
-            <div class="table">
-                <row><span class="stpt">1</span><span class="name">NELLIS</span><span class="feet">1870</span></row>
-                <row class="selected"><span class="stpt">2</span><span class="name">DEPART</span><span class="feet">15000</span></row>
-                <row><span class="stpt">3</span><span class="name">NORTH</span><span class="feet">20000</span></row>
-            </div>
-        </console>
+    <div class="desk"/>
+    <div class="slab"/>
+    <div class="logo"><div class="star"/><div class="name">VIPER</div></div>
+    <div class="ribbons">
+        <ribbon class="here"><div class="tile"><div class="icon air"/></div><div class="label">Here</div></ribbon>
+        <ribbon><div class="tile"><div class="icon map"/></div><div class="label">Ribbon</div></ribbon>
+        <ribbon class="final"><div class="tile"><div class="icon end"/></div><div class="label">Final</div></ribbon>
+    </div>
+    <div class="foot"><entry><div class="box"><div class="icon exit"/></div><span>Entry</span></entry></div>
+
+    <div class="icons"><div class="icon missions"/><div class="icon map"/><div class="icon controls"/><div class="icon exit"/><div class="icon runway"/><div class="icon air"/><div class="icon intercept"/><div class="icon resume"/><div class="icon again"/><div class="icon end"/></div>
+    <div class="list">
+        <div class="tab"><div class="on"><div class="icon missions"/><span>Tab</span><span class="count">4</span></div></div>
+        <h2><span>Heading</span><div class="rule"/></h2>
+        <row><div class="sign"><div class="in"><div class="icon runway"/></div></div><div class="who">Row</div><div class="what">With more to say than there is room for, so that it has to end early</div><div class="when">18:30 Z</div><div class="with">Clean</div></row>
+        <row class="selected"><div class="sign"><div class="in"><div class="icon air"/></div></div><div class="who">Selected row</div><div class="what">What it is about</div><div class="when">18:30 Z</div><div class="with">2 kestrel</div></row>
+        <row><div class="sign"><div class="in"><div class="icon intercept"/></div></div><div class="who">Row</div><div class="what">What it is about</div><div class="when">18:30 Z</div><div class="with">Clean</div></row>
+        <row><div class="sign"><div class="in"><div class="icon air"/></div></div><div class="who">Row below the edge</div><div class="what">What it is about</div><div class="when">18:30 Z</div><div class="with">Clean</div></row>
+    </div>
+
+    <div class="card">
+        <field><div class="name">Field</div><div class="value">1870</div></field>
+        <key>Key</key>
+    </div>
+
+    <div class="window">
+        <div class="corner nw"/><div class="corner ne"/><div class="corner sw"/><div class="corner se"/>
+        <div class="head">
+            <div class="pill">Pill</div>
+            <h1>Heading 123</h1>
+            <div class="facts"><fact><span class="name">Name</span><span class="value">Value</span></fact><fact><span class="name">Time</span><span class="value">18:30 Z</span></fact><fact class="minor"><span class="name">Minor</span><span class="value">310/20</span></fact></div>
+        </div>
+        <div class="view">
+            <mark class="lat" style="left: 0; top: 60dp;">36°30'N</mark>
+            <mark class="lon" style="left: 20dp; top: 0;">115°00'W</mark>
+            <mark class="runway" style="left: 40dp; top: 150dp;">KLSV</mark>
+            <mark class="start" style="left: 160dp; top: 100dp;"><div class="sign" style="transform: rotate(41deg);"/><div class="side"><div class="tag"><b>Start</b><span>20,000</span></div></div></mark>
+            <mark class="bandit left" style="left: 380dp; top: 40dp;"><div class="sign"/><div class="side"><div class="tag"><b>Bandit</b><span>000° / 25 NM</span></div></div></mark>
+        </div>
+        <div class="below"><go><div class="word">Go</div><div class="from">From<br/>here</div></go></div>
     </div>
 </body>
 </rml>

@@ -1685,6 +1685,7 @@ int main(int argc, char** argv) {
         menu->show_pause(sim::utc_text(jet.current().player.sim_days).substr(11, 5),
                          std::format("{}:{:02}", flown / 60, flown % 60));
     };
+    const viper::app::ScheduledFlight* flown = nullptr;  // null: none of the menu's
     // After Flights::begin() and again().
     const auto after_start = [&](const sim::LoadResult& begun_now) {
         if (begun_now.ok) {
@@ -1696,7 +1697,7 @@ int main(int argc, char** argv) {
         }
         stop_flying();
         if (begun_now.ok) {
-            menu->show_cover();
+            menu->show_cover(flown);
             covered_since = platform::seconds_since_start();
             frames_settled = 0;
         } else {
@@ -1712,6 +1713,7 @@ int main(int argc, char** argv) {
                 const viper::app::Departure& flight = offered[menu->selected()];
                 VIPER_LOG_INFO("app", "flight of the menu: {}, {}", flight.line.callsign,
                                flight.line.mission);
+                flown = &flight.line;
                 after_start(begin_flight(*flights, flight.start, o.data_dir, environment.get()));
                 break;
             }
@@ -1749,7 +1751,11 @@ int main(int argc, char** argv) {
                     out.emplace_back("usage: load FILE");
                     return;
                 }
-                report(load_flight(*flights, args[0]), out);
+                const sim::LoadResult loaded = load_flight(*flights, args[0]);
+                if (loaded.ok) {
+                    flown = nullptr;
+                }
+                report(loaded, out);
             });
         console.add_command(
             "restart", "restart: the last flight from its beginning",
