@@ -13,6 +13,7 @@ CloudRay veil_ray(ViewData v, vec3 dir) {
     ray.along = vec2(dot(dir, frame.cloud_east.xyz), dot(dir, frame.cloud_north.xyz));
     ray.climb = dot(dir, v.eye_up.xyz);
     ray.centre = bottom_radius() * 1000.0 + v.eye_up.w;
+    ray.curve = 1.0 / ray.centre;
     return ray;
 }
 

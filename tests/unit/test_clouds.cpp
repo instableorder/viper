@@ -74,6 +74,7 @@ gpu::CloudRay ray_from(const sim::Vec3& eye, const sim::Vec3& dir) {
                  static_cast<float>(sim::dot(dir, field_frame().north))};
     ray.climb = static_cast<float>(sim::dot(dir, up));
     ray.centre = static_cast<float>(kPlanet + height);
+    ray.curve = 1.0F / ray.centre;
     ray.spread = 0.002F;
     return ray;
 }
@@ -148,6 +149,32 @@ VIPER_TEST("clouds: clouds stand upright and keep their size far from the anchor
         const double drawn = std::hypot(static_cast<double>(north.x - here.x),
                                         static_cast<double>(north.y - here.y));
         CHECK(near(drawn / real, 1.0, squeezed + 5e-4));
+    }
+}
+
+VIPER_TEST("clouds: a place on a ray is right to centimetres as far as clouds reach") {
+    // The shader takes the first terms of a series: next to the roots it stands for.
+    for (const double height : {600.0, 4500.0, 12000.0}) {
+        for (const double climb : {-0.9, -0.2, -0.03, -0.001, 0.0, 0.004, 0.05, 0.6}) {
+            gpu::CloudRay ray{};
+            ray.eye = {0.0F, 0.0F, static_cast<float>(height)};
+            ray.offset = {400000.0F, 0.0F};
+            ray.climb = static_cast<float>(climb);
+            ray.centre = static_cast<float>(kPlanet + height);
+            ray.curve = 1.0F / ray.centre;
+            for (const double t : {3.0, 400.0, 3500.0, 40000.0, 260000.0}) {
+                const double c = kPlanet + height;
+                const double mu = static_cast<double>(ray.climb);
+                const double radius = std::sqrt(c * c + t * (2.0 * c * mu + t));
+                const double up = radius - kPlanet;
+                if (up < 0.0 || up > 15000.0) {
+                    continue;
+                }
+                const gpu::vec3 at = gpu::cloud_ray_at(ray, static_cast<float>(t));
+                CHECK(near(static_cast<double>(at.z), up, 0.02 + 2e-7 * t));
+                CHECK(near(static_cast<double>(at.x), -up / radius * 400000.0, 0.05));
+            }
+        }
     }
 }
 

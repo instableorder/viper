@@ -94,14 +94,18 @@ struct CloudRay {
     vec2 along;    // how far a metre along the ray goes east and north on the plane
     float climb;   // the ray's up-cosine at the eye
     float centre;  // the eye from the planet's middle (m)
+    float curve;   // 1 / centre
     float spread;  // width of a march pixel at 1 m
 };
 
 VIPER_INLINE vec3 cloud_ray_at(CloudRay ray, float t) {
-    float more = t * (2.0f * ray.centre * ray.climb + t);
-    float radius = sqrt(ray.centre * ray.centre + more);
-    float height = ray.eye.z + more / (radius + ray.centre);
-    float down = height / radius;
+    // How much farther than the eye it is from the planet's middle: the first terms of a series,
+    // right to some centimetres as far as clouds reach. A ray asks for it in every look: with a
+    // root and two divisions the march of near clouds takes a twentieth longer.
+    float x = t * ray.curve * (2.0f * ray.climb + t * ray.curve);
+    float higher = ray.centre * x * (0.5f - 0.125f * x);
+    float height = ray.eye.z + higher;
+    float down = height * ray.curve * (1.0f - higher * ray.curve);
     vec2 gone = {t * ray.along.x, t * ray.along.y};
     vec3 at = {ray.eye.x + gone.x - down * (ray.offset.x + gone.x),
                ray.eye.y + gone.y - down * (ray.offset.y + gone.y), height};

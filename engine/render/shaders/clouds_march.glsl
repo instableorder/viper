@@ -226,6 +226,7 @@ void march() {
     ray.along = vec2(dot(dir, frame.cloud_east.xyz), dot(dir, frame.cloud_north.xyz));
     ray.climb = climb;
     ray.centre = planet + v.eye_up.w;
+    ray.curve = 1.0 / ray.centre;
 #if defined(FAR_VIEW)
     ray.spread = 2.0 * far.shape.x / far.shape.y;
 #elif defined(SHARED_VIEW)
