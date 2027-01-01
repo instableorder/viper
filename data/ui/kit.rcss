@@ -216,6 +216,7 @@ key:hover, key:focus-visible { background-color: var(--night-line); color: var(-
 /* --- The map (viper/ui/map_element.hpp), and what clips it. --------------------------- */
 .view { position: relative; overflow: hidden; clip: always; border-top: 1.5dp var(--night-line); border-bottom: 1.5dp var(--night-line); }
 map { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: var(--night); drag: drag; tab-index: auto; cursor: move; }
+map.over { cursor: pointer; }
 map.still { drag: none; tab-index: none; pointer-events: none; }
 
 mark { position: absolute; white-space: nowrap; font-family: B612; font-weight: 400; font-size: 16dp; line-height: 22dp; color: var(--night-text); pointer-events: none; }

@@ -66,12 +66,24 @@ struct MapWaypoint {
     bool leg_is_bad = false;
 };
 
+// What is at a place on the map.
+struct MapSpot {
+    map::Position at;                     // on the leg, if there is one
+    std::optional<std::size_t> waypoint;  // of MapContent::route, by its index
+    std::optional<std::size_t> leg;       // from this one to the next
+};
+
 // Hears what one does to the route with the mouse.
 class MapListener {
 public:
     virtual ~MapListener() = default;
     // The ground, inside of the theatre.
     virtual void ground_clicked(const map::Position& at) = 0;
+    // A click on a leg, or the beginning of a drag there. True if there is a new waypoint after
+    // that one now, which goes with the mouse.
+    virtual bool leg_pulled(std::size_t from, const map::Position& at) = 0;
+    // The right button, inside of the theatre.
+    virtual void menu_wanted(const MapSpot& spot) = 0;
     // One of MapContent::route, by its index. It may be dragged then, and is dropped after that.
     virtual void waypoint_pressed(std::size_t i) = 0;
     virtual void waypoint_dragged(std::size_t i, const map::Position& to) = 0;
@@ -149,6 +161,8 @@ private:
     void mouse_pressed(map::Point mouse);
     void mouse_dragged(map::Point mouse);
     [[nodiscard]] std::optional<std::size_t> waypoint_at(map::Point mouse) const;
+    [[nodiscard]] std::optional<MapSpot> leg_at(map::Point mouse) const;
+    void mouse_clicked();
     [[nodiscard]] bool marked(map::Point pixel) const;
     void show_labels(std::vector<Label> labels);
     [[nodiscard]] double dp() const;  // in pixels
@@ -179,8 +193,10 @@ private:
     std::optional<map::Point> mouse_;  // pixels in the element
     map::Point pressed_at_;
     map::Point dragged_from_;
+    bool pressed_ = false;  // and not kept from the map
     bool dragging_ = false;
     std::optional<std::size_t> grabbed_;  // of the route
+    std::optional<MapSpot> pulled_;       // the leg
 };
 
 // Makes the <map> elements of a theatre. Must outlive them.

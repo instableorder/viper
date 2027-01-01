@@ -234,6 +234,20 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     camera.shoot("planner-stores");
     press(context, Rml::Input::KI_ESCAPE);
     settle();
+    const auto right_click = [&](int x, int y) {
+        context.ProcessMouseMove(x, y, 0);
+        context.ProcessMouseButtonDown(1, 0);
+        context.ProcessMouseButtonUp(1, 0);
+        settle();
+    };
+    Rml::Element* const row = document->GetElementById("selected");
+    const Rml::Vector2f line = row->GetAbsoluteOffset();
+    right_click(static_cast<int>(line.x) + size.x / 20, static_cast<int>(line.y) + 8);
+    camera.shoot("planner-menu");
+    right_click(size.x * 7 / 10, size.y / 3);
+    camera.shoot("planner-menu-map");
+    press(context, Rml::Input::KI_ESCAPE);
+    settle();
 }
 
 struct Window {

@@ -19,6 +19,7 @@
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -105,6 +106,25 @@ struct Desk : Rig {
         (void)ui.context->ProcessKeyDown(key, Rml::Input::KM_CTRL);
         (void)ui.context->ProcessKeyUp(key, Rml::Input::KM_CTRL);
         settle();
+    }
+    void right_click(Rml::Vector2f at) {
+        (void)ui.context->ProcessMouseMove(static_cast<int>(at.x), static_cast<int>(at.y), 0);
+        (void)ui.context->ProcessMouseButtonDown(1, 0);
+        (void)ui.context->ProcessMouseButtonUp(1, 0);
+        settle();
+    }
+    // The line of the menu that says this.
+    void choose(const std::string& text) {
+        const Rml::ElementList items = find("#actions item .text");
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (items[i]->GetInnerRML() == text) {
+                click(middle_of("#actions item .text", i));
+                settle();
+                return;
+            }
+        }
+        std::fprintf(stderr, "no '%s' in the menu\n", text.c_str());
+        CHECK(items.empty() && text.empty());
     }
     // The place of the field is that of this value.
     [[nodiscard]] bool field_is_over(const char* cell, std::size_t line) const {
@@ -389,7 +409,7 @@ VIPER_TEST("planner: a planned flight begins where and when the plan says") {
     CHECK(begin(99).second == 2);
 }
 
-VIPER_TEST("planner: take-off time and wind are typed, stores are picked") {
+VIPER_TEST("planner: take-off time and wind are typed") {
     for (const Window& window : {kUsual, kSmall}) {
         Desk desk{window, with_route(example())};
         const auto plan = [&desk]() -> const mission::Plan& { return desk.menu.planner()->plan(); };
@@ -415,23 +435,6 @@ VIPER_TEST("planner: take-off time and wind are typed, stores are picked") {
         (void)desk.press({kEsc});
         desk.settle();
         CHECK(desk.text_of("#wind") == "310/20");
-
-        desk.click(desk.middle_of("#stores", 0));
-        desk.settle();
-        CHECK(desk.find("#choices key").size() == 6);
-        // Keys are for the list now, and not for the steerpoints below it.
-        CHECK(desk.press({kDelete, kDown, kDown, kEnter}) == Choice::None);
-        desk.settle();
-        CHECK(desk.route().size() == 14);
-        CHECK(desk.find("#choices").empty());
-        CHECK(plan().flight.stores == "kestrel,kestrel,-,-,-,-,-,kestrel,kestrel");
-        CHECK(desk.text_of("#stores") == "4 Kestrel");
-        desk.click(desk.middle_of("#stores", 0));
-        desk.settle();
-        CHECK(desk.press({kEsc}) == Choice::None);  // closes the list, not the planner
-        CHECK(desk.find("#choices").empty());
-        desk.ctrl(Rml::Input::KI_Z);
-        CHECK(desk.text_of("#stores") == "Clean");
 
         const app::Departure d = app::planned_flight({}, plan(), std::nullopt, nullptr);
         CHECK(d.start.spawn.wind_kt == 20.0);
@@ -539,4 +542,191 @@ VIPER_TEST("planner: the strip shows the ground, and a leg that leads into it is
     desk.settle();
     CHECK(desk.find(".alt.bad").size() == 3);  // to 5, to 6, and from there
     CHECK(desk.find(".remarks.bad .warning").size() >= 3);
+}
+
+VIPER_TEST("planner: a click on a leg puts a steerpoint in between, a drag bends it") {
+    Desk desk{kUsual};
+    desk.click(desk.on_map(0.39F, 0.2F));
+    desk.settle();
+    desk.click(desk.on_map(0.63F, 0.2F));
+    desk.settle();
+    CHECK(desk.route().size() == 3);
+    // The last one is selected. The click is a little beside the line, the steerpoint on it.
+    const Rml::Vector2f between = desk.on_map(0.47F, 0.2F);
+    desk.click(between + Rml::Vector2f{0.0F, 4.0F});
+    desk.settle();
+    CHECK(desk.route().size() == 4);
+    CHECK((desk.pixel_of(desk.route()[2]) - between).Magnitude() < 2.5F);
+    CHECK(desk.text_of("stpt.on .number") == "3");
+    const mission::Route straight = desk.route();
+
+    const Rml::Vector2f there = desk.on_map(0.55F, 0.5F);
+    desk.drag(desk.on_map(0.55F, 0.2F), there);
+    CHECK(desk.route().size() == 5);
+    CHECK((desk.pixel_of(desk.route()[3]) - there).Magnitude() < 3.0F);
+    CHECK(desk.route()[4] == straight[3] && desk.route()[2] == straight[2]);
+    desk.ctrl(Rml::Input::KI_Z);  // all of it
+    CHECK(desk.route() == straight);
+
+    // With as many as there can be, the line stays and nothing else moves.
+    desk.click(desk.middle_of("stpt .number", straight.size() - 1));
+    desk.settle();
+    while (desk.route().size() < mission::kMostSteerpoints) {
+        (void)desk.press({kInsert});
+        desk.settle();
+    }
+    const mission::Route full = desk.route();
+    desk.drag(desk.on_map(0.59F, 0.2F), desk.on_map(0.59F, 0.6F));
+    CHECK(desk.route() == full);
+    CHECK(desk.find(".message").size() == 1);
+}
+
+VIPER_TEST("planner: the right button opens a menu for a steerpoint, on the map and in the table") {
+    for (const Window& window : {kUsual, kSmall}) {
+        Desk desk{window, with_route(example())};
+        desk.right_click(desk.middle_of("stpt .number", 4));
+        CHECK(desk.text_of("stpt.on .number") == "5");
+        CHECK(desk.find("#actions item .in.on").size() == 1);
+        desk.choose("Target");
+        CHECK(desk.find("#actions").empty());
+        CHECK(desk.route()[4].kind == Kind::Target);
+
+        desk.right_click(desk.middle_of("stpt .course", 4));
+        desk.choose("Speed");
+        CHECK(desk.field_is_over("stpt .speed", 4));
+        desk.write("480");
+        (void)desk.press({kEnter});
+        desk.settle();
+        CHECK(desk.route()[4].speed_kt == 480.0);
+        desk.right_click(desk.middle_of("stpt .number", 4));
+        desk.choose("Clear the speed");
+        CHECK(!desk.route()[4].speed_kt);
+
+        const mission::Route before = desk.route();
+        desk.right_click(desk.middle_of("stpt .number", 4));
+        desk.choose("Insert before");
+        CHECK(desk.route().size() == 15 && desk.route()[5] == before[4]);
+        CHECK(desk.text_of("stpt.on .number") == "5");
+        desk.right_click(desk.middle_of("stpt .number", 4));
+        desk.choose("Delete 5");
+        CHECK(desk.route() == before);
+        desk.right_click(desk.middle_of("stpt .number", 4));
+        desk.choose("Start in the air here");
+        CHECK(desk.menu.planner()->in_the_air_at() == 4);
+
+        // With keys: to Target and back out. What is below does not hear them.
+        desk.settle();
+        CHECK(desk.press({Rml::Input::KI_SPACE}) == Choice::None);
+        desk.settle();
+        CHECK(!desk.find("#actions").empty());
+        CHECK(desk.press({kDelete, kEsc}) == Choice::None);
+        desk.settle();
+        CHECK(desk.find("#actions").empty());
+        CHECK(desk.route() == before);
+        (void)desk.press({Rml::Input::KI_SPACE});
+        desk.settle();
+        (void)desk.press({kDown, kEnter});
+        desk.settle();
+        CHECK(desk.route()[4].kind == Kind::Initial);
+
+        // All of the menu is in the window, also at its lower edge.
+        desk.right_click(desk.middle_of("stpt .number", 7));
+        Rml::Element* const menu = desk.find("#actions").at(0);
+        const Rml::Vector2f end = menu->GetAbsoluteOffset(Rml::BoxArea::Border) +
+                                  menu->GetBox().GetSize(Rml::BoxArea::Border);
+        CHECK(end.y <= static_cast<float>(window.height));
+        // The first one cannot be deleted.
+        desk.right_click(desk.middle_of("stpt .number", 0));
+        CHECK(desk.find("#actions item").size() == 3);
+    }
+}
+
+VIPER_TEST("planner: the right button on the map") {
+    Desk desk{kUsual};
+    desk.click(desk.on_map(0.39F, 0.2F));
+    desk.settle();
+    desk.click(desk.on_map(0.63F, 0.2F));
+    desk.settle();
+    desk.right_click(desk.on_map(0.51F, 0.2F));
+    CHECK(desk.route().size() == 3);  // it only asks
+    desk.choose("Insert between 2 and 3");
+    CHECK(desk.route().size() == 4);
+    CHECK((desk.pixel_of(desk.route()[2]) - desk.on_map(0.51F, 0.2F)).Magnitude() < 2.5F);
+
+    desk.right_click(desk.on_map(0.51F, 0.7F));
+    desk.choose("Move 3 here");
+    CHECK((desk.pixel_of(desk.route()[2]) - desk.on_map(0.51F, 0.7F)).Magnitude() < 2.5F);
+    desk.right_click(desk.on_map(0.59F, 0.8F));
+    desk.choose("Add at the end");
+    CHECK(desk.route().size() == 5);
+    CHECK((desk.pixel_of(desk.route()[4]) - desk.on_map(0.59F, 0.8F)).Magnitude() < 2.5F);
+    desk.right_click(desk.pixel_of(desk.route()[1]));
+    desk.choose("Delete 2");
+    CHECK(desk.route().size() == 4);
+
+    // A click beside the menu closes it and adds nothing; the next one counts again.
+    desk.right_click(desk.on_map(0.43F, 0.6F));
+    desk.click(desk.on_map(0.35F, 0.9F));
+    desk.settle();
+    CHECK(desk.find("#actions").empty());
+    CHECK(desk.route().size() == 4);
+    desk.click(desk.on_map(0.35F, 0.9F));
+    desk.settle();
+    CHECK(desk.route().size() == 5);
+}
+
+VIPER_TEST("planner: stores are hung one by one") {
+    for (const Window& window : {kUsual, kSmall}) {
+        Desk desk{window, with_route(example())};
+        const auto stores = [&desk] {
+            return desk.menu.planner()->plan().flight.stores.value_or("");
+        };
+        constexpr std::size_t kMerlin = 9;  // the first slot of each row
+        constexpr std::size_t kTank = 18;
+        const auto click_slot = [&desk](std::size_t slot) {
+            desk.click(desk.middle_of("#loadout .slot", slot));
+            desk.settle();
+        };
+        desk.click(desk.middle_of("#stores", 0));
+        desk.settle();
+        CHECK(desk.find("#loadout .slot").size() == 27);
+        CHECK(desk.find("#loadout .slot.possible").size() == 14);
+        click_slot(1);
+        click_slot(kMerlin + 8);
+        click_slot(kTank + 3);
+        CHECK(stores() == "-,kestrel,-,tank370,-,-,-,-,merlin");
+        CHECK(desk.find("#loadout .slot.on").size() == 3);
+        // However much hangs there, the words stay in the panel.
+        const auto right_of = [&desk](const char* what) {
+            Rml::Element* const e = desk.find(what).at(0);
+            return e->GetAbsoluteOffset(Rml::BoxArea::Border).x +
+                   e->GetBox().GetSize(Rml::BoxArea::Border).x;
+        };
+        CHECK(right_of("#stores") <= right_of("#loadout") + 0.5F);
+        click_slot(kMerlin + 1);  // in place of the Kestrel
+        CHECK(stores() == "-,merlin,-,tank370,-,-,-,-,merlin");
+        click_slot(kTank);  // not on the tip
+        click_slot(4);      // and nothing below the belly
+        CHECK(stores() == "-,merlin,-,tank370,-,-,-,-,merlin");
+        click_slot(kMerlin + 1);  // off again
+        CHECK(stores() == "-,-,-,tank370,-,-,-,-,merlin");
+
+        // Keys are for the slots now, not for the steerpoints below.
+        CHECK(desk.press({kDelete, kRight, kEnter}) == Choice::None);
+        CHECK(desk.route().size() == 14);
+        CHECK(desk.press({kEsc}) == Choice::None);
+        desk.settle();
+        CHECK(desk.find("#loadout").empty());
+        desk.click(desk.middle_of("#stores", 0));
+        desk.settle();
+        desk.click(desk.middle_of("#loadout key", 0));
+        desk.settle();
+        CHECK(stores() == "-,-,-,-,-,-,-,-,-");
+        desk.click(desk.middle_of("#loadout key", 1));
+        desk.settle();
+        CHECK(desk.find("#loadout").empty());
+        CHECK(desk.text_of("#stores") == "Clean");
+        desk.ctrl(Rml::Input::KI_Z);
+        CHECK(stores() != "-,-,-,-,-,-,-,-,-");
+    }
 }

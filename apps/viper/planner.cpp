@@ -37,18 +37,21 @@ struct Value {
 constexpr std::array<Value, 4> kValues{
     {{"name", ".who"}, {"alt", ".alt"}, {"speed", ".speed"}, {"time", ".time"}}};
 
-// What one can hang on the jet here. --loadout knows more.
-constexpr std::array<const char*, 6> kLoadouts{
-    "-,-,-,-,-,-,-,-,-",
-    "-,kestrel,-,-,-,-,-,kestrel,-",
-    "kestrel,kestrel,-,-,-,-,-,kestrel,kestrel",
-    "-,-,-,tank370,-,tank370,-,-,-",
-    "-,kestrel,-,tank370,-,tank370,-,kestrel,-",
-    "kestrel,kestrel,-,tank370,-,tank370,-,kestrel,kestrel",
+// The rows of the stores.
+struct Hangable {
+    fm::Store store;
+    const char* name;
 };
+constexpr std::array<Hangable, 3> kHangable{{{fm::Store::kKestrel, "Kestrel"},
+                                             {fm::Store::kMerlin, "Merlin"},
+                                             {fm::Store::kTank370, "Tank 370 gal"}}};
 
 bool of_the_flight(std::string_view what) {
     return what == "takeoff" || what == "wind";
+}
+
+std::string too_many() {
+    return std::format("A route has at most {} steerpoints.", mission::kMostSteerpoints);
 }
 
 constexpr const char* kLastFlown = "Last flown";
@@ -172,6 +175,23 @@ void Planner::bind() {
     remark.RegisterMember("text", &Remark::text);
     model.RegisterArray<std::vector<Remark>>();
     model.RegisterArray<std::vector<std::string>>();
+    Rml::StructHandle<Slot> slot = model.RegisterStruct<Slot>();
+    slot.RegisterMember("possible", &Slot::possible);
+    slot.RegisterMember("on", &Slot::on);
+    model.RegisterArray<std::vector<Slot>>();
+    Rml::StructHandle<StoreRow> row = model.RegisterStruct<StoreRow>();
+    row.RegisterMember("name", &StoreRow::name);
+    row.RegisterMember("slots", &StoreRow::slots);
+    model.RegisterArray<std::vector<StoreRow>>();
+    Rml::StructHandle<Action> action = model.RegisterStruct<Action>();
+    action.RegisterMember("text", &Action::text);
+    action.RegisterMember("sign", &Action::sign);
+    action.RegisterMember("on", &Action::on);
+    action.RegisterMember("apart", &Action::apart);
+    model.RegisterArray<std::vector<Action>>();
+    model.Bind("choosing_stores", &choosing_stores_);
+    model.Bind("store_rows", &store_rows_);
+    model.Bind("actions", &actions_);
     model.Bind("choices", &choices_);
     model.Bind("chosen", &chosen_);
     model.Bind("lines", &lines_);
@@ -225,6 +245,18 @@ void Planner::bind() {
         choose_from(choosing_ == Choosing::Plan ? Choosing::Nothing : Choosing::Plan);
     });
     on("pick", [this, index](const Rml::VariantList& with) { pick(index(with)); });
+    on("hang", [this, index](const Rml::VariantList& with) {
+        hang(index(with), static_cast<std::size_t>(with.at(1).Get<int>()));
+    });
+    on("no_stores", [this](const Rml::VariantList&) {
+        message_ = editor_.change_flight("stores", fm::format_loadout({}));
+        changed_ = true;
+    });
+    on("stores_done", [this](const Rml::VariantList&) {
+        choose_from(Choosing::Nothing);
+        focus_ = true;
+    });
+    on("act", [this, index](const Rml::VariantList& with) { act(index(with)); });
     on("next_kind", [this, index](const Rml::VariantList& with) {
         select(index(with));
         next_kind();
@@ -243,6 +275,7 @@ void Planner::bind() {
 void Planner::attach(Rml::ElementDocument* document) {
     if (document_ != nullptr) {
         document_->RemoveEventListener(Rml::EventId::Keydown, this, true);
+        document_->RemoveEventListener(Rml::EventId::Mousedown, this, true);
         if (field() != nullptr) {
             field()->RemoveEventListener(Rml::EventId::Blur, this);
         }
@@ -254,6 +287,7 @@ void Planner::attach(Rml::ElementDocument* document) {
     document_ = document;
     if (document_ != nullptr) {
         document_->AddEventListener(Rml::EventId::Keydown, this, true);
+        document_->AddEventListener(Rml::EventId::Mousedown, this, true);
         if (field() != nullptr) {
             field()->AddEventListener(Rml::EventId::Blur, this);
         }
@@ -268,6 +302,7 @@ void Planner::attach(Rml::ElementDocument* document) {
 void Planner::opened(std::string problem) {
     message_ = problem.empty() ? "" : "No start: " + problem;
     choose_from(Choosing::Nothing);
+    close_menu();
     changed_ = true;
     reveal_ = true;
     focus_ = true;
@@ -282,6 +317,17 @@ std::optional<std::size_t> Planner::in_the_air_at() const noexcept {
 void Planner::ground_clicked(const map::Position& at) {
     choose_from(Choosing::Nothing);
     insert({at.lat_deg, at.lon_deg});
+}
+
+bool Planner::leg_pulled(std::size_t from, const map::Position& at) {
+    return insert_between(from, {at.lat_deg, at.lon_deg});
+}
+
+void Planner::menu_wanted(const ui::MapSpot& spot) {
+    if (spot.waypoint) {
+        select(*spot.waypoint);
+    }
+    open_menu(spot.waypoint ? actions_for(*spot.waypoint) : actions_at(spot), mouse_, false);
 }
 
 void Planner::waypoint_pressed(std::size_t i) {
@@ -301,6 +347,13 @@ void Planner::key(int identifier, bool ctrl) {
     if (typing()) {
         return;
     }
+    if (!actions_.empty()) {
+        if (identifier == Rml::Input::KI_ESCAPE) {
+            close_menu();
+            focus_ = true;
+        }
+        return;
+    }
     if (choosing_ != Choosing::Nothing) {
         if (identifier == Rml::Input::KI_ESCAPE) {
             choose_from(Choosing::Nothing);
@@ -313,6 +366,18 @@ void Planner::key(int identifier, bool ctrl) {
         case Rml::Input::KI_ESCAPE: choose_("back"); break;
         case Rml::Input::KI_INSERT: insert_ahead(); break;
         case Rml::Input::KI_DELETE: done(editor_.remove()); break;
+        case Rml::Input::KI_SPACE: {
+            Rml::Element* const row = this->line(editor_.selected());
+            if (row != nullptr) {
+                constexpr float kIn = 60.0F;  // dp, from the left edge of the line
+                open_line_menu(editor_.selected(),
+                               row->GetAbsoluteOffset(Rml::BoxArea::Border) +
+                                   Rml::Vector2f{kIn * context_.GetDensityIndependentPixelRatio(),
+                                                 row->GetBox().GetSize().y},
+                               true);
+            }
+            break;
+        }
         case Rml::Input::KI_Z:
             if (ctrl) {
                 done(editor_.undo());
@@ -366,9 +431,7 @@ void Planner::done(bool changed) {
 
 void Planner::insert(const mission::Place& at) {
     const bool inserted = editor_.insert(at);
-    message_ = inserted
-                   ? ""
-                   : std::format("A route has at most {} steerpoints.", mission::kMostSteerpoints);
+    message_ = inserted ? "" : too_many();
     changed_ = true;
     reveal_ = true;
 }
@@ -378,19 +441,17 @@ void Planner::insert_ahead() {
     const mission::Route& route = plan().route;
     const std::size_t i = editor_.selected();
     const mission::Steerpoint& here = route[i];
-    mission::Place at;
     if (i + 1 < route.size()) {
-        at = {std::midpoint(here.lat_deg, route[i + 1].lat_deg),
-              std::midpoint(here.lon_deg, route[i + 1].lon_deg)};
-    } else {
-        constexpr double kAhead = 20.0 / 60.0;  // degrees of latitude
-        const double course =
-            i > 0 ? mission::way_between(route[i - 1], here).course_deg * std::numbers::pi / 180.0
-                  : 0.0;
-        const double narrower = std::cos(here.lat_deg * std::numbers::pi / 180.0);
-        at = {here.lat_deg + kAhead * std::cos(course),
-              here.lon_deg + kAhead * std::sin(course) / narrower};
+        insert_halfway(i);
+        return;
     }
+    constexpr double kAhead = 20.0 / 60.0;  // degrees of latitude
+    const double course =
+        i > 0 ? mission::way_between(route[i - 1], here).course_deg * std::numbers::pi / 180.0
+              : 0.0;
+    const double narrower = std::cos(here.lat_deg * std::numbers::pi / 180.0);
+    mission::Place at{here.lat_deg + kAhead * std::cos(course),
+                      here.lon_deg + kAhead * std::sin(course) / narrower};
     if (map() != nullptr) {
         constexpr double kEdge = 0.02;  // of the theatre
         const map::Box& box = map()->box();
@@ -403,13 +464,35 @@ void Planner::insert_ahead() {
     focus_ = true;
 }
 
+bool Planner::insert_between(std::size_t from, const mission::Place& at) {
+    const bool inserted = editor_.insert_between(from, at);
+    message_ = inserted ? "" : too_many();
+    changed_ = true;
+    reveal_ = true;
+    return inserted;
+}
+
+void Planner::insert_halfway(std::size_t from) {
+    const mission::Steerpoint& a = plan().route.at(from);
+    const mission::Steerpoint& b = plan().route.at(from + 1);
+    if (insert_between(
+            from, {std::midpoint(a.lat_deg, b.lat_deg), std::midpoint(a.lon_deg, b.lon_deg)})) {
+        editor_.drop();
+    }
+    focus_ = true;
+}
+
+void Planner::set_kind(Kind kind) {
+    message_ = editor_.change("kind", kind_name(kind));
+    changed_ = true;
+}
+
 void Planner::next_kind() {
     const Kind now = editor_.steerpoint().kind;
     const Kind next = now == Kind::Turn      ? Kind::Initial
                       : now == Kind::Initial ? Kind::Target
                                              : Kind::Turn;
-    message_ = editor_.change("kind", kind_name(next));
-    changed_ = true;
+    set_kind(next);
 }
 
 // --- picking from a list -------------------------------------------------------------------------
@@ -421,33 +504,210 @@ void Planner::choose_from(Choosing what) {
     choosing_ = what;
     choices_.clear();
     chosen_ = -1;
-    if (what == Choosing::Stores) {
-        for (const char* const text : kLoadouts) {
-            const auto loadout = fm::parse_loadout(text);
-            if (loadout) {
-                if (plan().flight.stores == text) {
-                    chosen_ = static_cast<int>(choices_.size());
-                }
-                choices_.push_back(stores_text(*loadout));
-            }
-        }
-    }
+    choosing_stores_ = what == Choosing::Stores;
     if (what == Choosing::Plan) {
         list_plans();
     }
-    focus_choice_ = !choices_.empty();
+    focus_choice_ = what != Choosing::Nothing;
     changed_ = true;
 }
 
 void Planner::pick(std::size_t i) {
     const Choosing from = choosing_;
     choose_from(Choosing::Nothing);
-    if (from == Choosing::Stores && i < kLoadouts.size()) {
-        message_ = editor_.change_flight("stores", kLoadouts.at(i));
-    } else if (from == Choosing::Plan && i < files_.size()) {
+    if (from == Choosing::Plan && i < files_.size()) {
         load(files_[i]);
     }
     focus_ = true;
+}
+
+void Planner::hang(std::size_t row, std::size_t station) {
+    std::array<fm::Store, fm::kStations> loadout = spawn_.loadout;
+    if (row >= kHangable.size() || !fm::can_carry(station, kHangable.at(row).store)) {
+        return;
+    }
+    fm::Store& there = loadout.at(station);
+    const fm::Store wanted = kHangable.at(row).store;
+    there = there == wanted ? fm::Store::kNone : wanted;
+    message_ = editor_.change_flight("stores", fm::format_loadout(loadout));
+    changed_ = true;
+}
+
+void Planner::show_stores() {
+    store_rows_.resize(kHangable.size());
+    for (std::size_t r = 0; r < kHangable.size(); ++r) {
+        store_rows_[r].name = kHangable.at(r).name;
+        store_rows_[r].slots.resize(fm::kStations);
+        for (std::size_t k = 0; k < fm::kStations; ++k) {
+            const fm::Store store = kHangable.at(r).store;
+            store_rows_[r].slots[k] = {fm::can_carry(k, store), spawn_.loadout.at(k) == store};
+        }
+    }
+}
+
+// --- the menu of the right button ----------------------------------------------------------------
+
+std::vector<Planner::Action> Planner::actions_for(std::size_t i) {
+    std::vector<Action> out;
+    const auto add = [&out](std::string text, std::function<void()> act) -> Action& {
+        return out.emplace_back(Action{std::move(text), "", false, false, std::move(act)});
+    };
+    const auto type_it = [this](const char* what) { return [this, what] { type_wanted_ = what; }; };
+    const mission::Steerpoint& s = plan().route.at(i);
+    const bool last = i + 1 == plan().route.size();
+    if (i == 0) {
+        add("Name", type_it("name"));
+        add(last ? "Add the next one" : "Insert after", [this] { insert_ahead(); }).apart = true;
+        add("Land here at the end", [this] { done(editor_.insert_landing()); });
+        return out;
+    }
+    for (const auto& [kind, text] :
+         {std::pair{Kind::Turn, "Turn point"}, std::pair{Kind::Initial, "Initial point"},
+          std::pair{Kind::Target, "Target"}}) {
+        Action& a = add(text, [this, kind] { set_kind(kind); });
+        a.sign = kind_name(kind);
+        a.on = s.kind == kind;
+    }
+    add("Name", type_it("name")).apart = true;
+    add("Altitude", type_it("alt"));
+    add("Speed", type_it("speed"));
+    add("Time", type_it("time"));
+    if (s.speed_kt || s.time_s) {
+        add(s.speed_kt ? "Clear the speed" : "Clear the time", [this] {
+            message_ = editor_.change("speed", "");
+            changed_ = true;
+        });
+    }
+    add("Insert before", [this, i] { insert_halfway(i - 1); }).apart = true;
+    add(last ? "Add the next one" : "Insert after", [this] { insert_ahead(); });
+    add("Start in the air here", [this] {
+        air_wanted_ = true;
+        changed_ = true;
+    });
+    add(std::format("Delete {}", i + 1), [this] { done(editor_.remove()); }).apart = true;
+    return out;
+}
+
+std::vector<Planner::Action> Planner::actions_at(const ui::MapSpot& spot) {
+    std::vector<Action> out;
+    const auto add = [&out](std::string text, std::function<void()> act) {
+        out.push_back({std::move(text), "", false, false, std::move(act)});
+    };
+    const mission::Place at{spot.at.lat_deg, spot.at.lon_deg};
+    const std::size_t selected = editor_.selected();
+    const std::size_t last = plan().route.size() - 1;
+    if (spot.leg) {
+        const std::size_t from = *spot.leg;
+        add(std::format("Insert between {} and {}", from + 1, from + 2), [this, from, at] {
+            if (insert_between(from, at)) {
+                editor_.drop();
+            }
+        });
+    }
+    if (!spot.leg || *spot.leg != selected) {
+        add(std::format("Add after {}", selected + 1), [this, at] { insert(at); });
+    }
+    if (selected != last) {
+        add("Add at the end", [this, at, last] {
+            select(last);
+            insert(at);
+        });
+    }
+    if (selected > 0) {
+        add(std::format("Move {} here", selected + 1), [this, at, selected] {
+            changed_ = editor_.move(selected, at) || changed_;
+            editor_.drop();
+        });
+    }
+    return out;
+}
+
+void Planner::open_line_menu(std::size_t i, Rml::Vector2f at, bool with_keys) {
+    select(i);
+    open_menu(actions_for(i), at, with_keys);
+}
+
+void Planner::open_menu(std::vector<Action> actions, Rml::Vector2f at, bool with_keys) {
+    if (typing()) {
+        (void)typed(false);
+    }
+    choose_from(Choosing::Nothing);
+    actions_ = std::move(actions);
+    Rml::Element* const menu = document_->GetElementById("actions");
+    if (menu != nullptr) {
+        menu->SetClass("placed", false);
+    }
+    mouse_ = at;
+    menu_wanted_ = true;
+    menu_keys_ = with_keys;
+    changed_ = true;
+}
+
+void Planner::close_menu() {
+    if (!actions_.empty()) {
+        actions_.clear();
+        changed_ = true;
+    }
+}
+
+void Planner::act(std::size_t i) {
+    if (i < actions_.size()) {
+        const std::function<void()> chosen = actions_[i].act;
+        close_menu();
+        focus_ = true;
+        chosen();
+    }
+}
+
+// Beside the mouse, where there is room for all of it.
+void Planner::place_menu() {
+    Rml::Element* const menu = document_->GetElementById("actions");
+    if (menu == nullptr) {
+        return;
+    }
+    const Rml::Vector2f size = menu->GetBox().GetSize(Rml::BoxArea::Border);
+    const Rml::Vector2f window{context_.GetDimensions()};
+    menu->SetProperty(Rml::PropertyId::Left,
+                      Rml::Property{std::clamp(mouse_.x, 0.0F, std::max(0.0F, window.x - size.x)),
+                                    Rml::Unit::PX});
+    menu->SetProperty(Rml::PropertyId::Top,
+                      Rml::Property{std::clamp(mouse_.y, 0.0F, std::max(0.0F, window.y - size.y)),
+                                    Rml::Unit::PX});
+    menu->SetClass("placed", true);
+    Rml::Element* const first = menu->QuerySelector("item");
+    if (first != nullptr) {
+        (void)first->Focus(menu_keys_);
+    }
+}
+
+// Before anything else hears of it. A press beside what is open closes that, and on the map does
+// nothing else.
+void Planner::mouse_pressed(Rml::Event& event) {
+    mouse_ = {event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)};
+    const int button = event.GetParameter("button", 0);
+    Rml::Element* const target = event.GetTargetElement();
+    const Rml::Element* const menu = document_->GetElementById("actions");
+    Rml::Element* const view = document_->GetElementById("view");
+    const bool open = !actions_.empty() || choosing_ != Choosing::Nothing;
+    if (!actions_.empty() && menu != nullptr && menu->Contains(target)) {
+        return;
+    }
+    close_menu();
+    if (open && view != nullptr && view->Contains(target)) {
+        choose_from(Choosing::Nothing);
+        if (button == 0) {
+            event.StopPropagation();
+        }
+    }
+    if (button != 1) {
+        return;
+    }
+    for (std::size_t i = 0; i < plan().route.size(); ++i) {
+        const Rml::Element* const row = line(i);
+        if (row != nullptr && row->Contains(target)) {
+            open_line_menu(i, mouse_, false);
+        }
+    }
 }
 
 // --- files ---------------------------------------------------------------------------------------
@@ -684,6 +944,10 @@ void Planner::type_next(int identifier) {
 }
 
 void Planner::ProcessEvent(Rml::Event& event) {
+    if (event.GetId() == Rml::EventId::Mousedown) {
+        mouse_pressed(event);
+        return;
+    }
     if (!typing()) {
         return;
     }
@@ -739,11 +1003,21 @@ void Planner::update() {
     }
     if (focus_choice_ && !changed_) {
         focus_choice_ = false;
-        Rml::Element* choice = document_->QuerySelector("#choices key.on");
-        choice = choice != nullptr ? choice : document_->QuerySelector("#choices key");
+        Rml::Element* choice = nullptr;
+        for (const char* const which :
+             {"#loadout .slot.on", "#loadout .slot.possible", "#choices key.on", "#choices key"}) {
+            const bool stores = std::string_view{which}.starts_with("#loadout");
+            if (choice == nullptr && stores == choosing_stores_) {
+                choice = document_->QuerySelector(which);
+            }
+        }
         if (choice != nullptr) {
             (void)choice->Focus(true);
         }
+    }
+    if (menu_wanted_ && !changed_) {
+        menu_wanted_ = false;
+        place_menu();
     }
     std::optional<PlanCheck::Answer> answer = check_.take();
     if (answer && answer->number == editor_.revision()) {
@@ -780,6 +1054,7 @@ void Planner::refresh() {
         asked_ = editor_.revision();
         check_.ask({asked_, route, spawn_});
     }
+    show_stores();
     lines_.clear();
     double miles = 0.0;
     for (std::size_t i = 0; i < route.size(); ++i) {

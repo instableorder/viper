@@ -3,9 +3,11 @@
 // mission::PlanEditor's.
 //
 // With the mouse: a click on the map adds a steerpoint after the selected one, and steerpoints can
-// be dragged. A click on a value in the table is for typing another one. Keys: the arrows select,
-// Enter types, Tab and the arrows lead from value to value, Tab also to what is above and below;
-// Ins, Del, Ctrl+Z, Ctrl+Y, + and -.
+// be dragged. A click on a leg puts one in between, and a leg that is dragged bends there. The
+// right button opens a menu, on the map and in the table. A click on a value in the table is for
+// typing another one. Keys: the arrows select, Enter types, Tab and the arrows lead from value to
+// value, Tab also to what is above and below; Ins, Del, Ctrl+Z, Ctrl+Y, + and -, and Space for the
+// menu.
 #pragma once
 
 #include "plan_check.hpp"
@@ -89,10 +91,30 @@ private:
         std::string text;
     };
 
-    // From a list over the table.
+    // A line of the menu that the right button opens.
+    struct Action {
+        std::string text;
+        std::string sign;    // before it, or empty
+        bool on = false;     // how it is
+        bool apart = false;  // from what is above it
+        std::function<void()> act;
+    };
+    // The places for one kind of store.
+    struct Slot {
+        bool possible = false;
+        bool on = false;
+    };
+    struct StoreRow {
+        std::string name;
+        std::vector<Slot> slots;  // by station
+    };
+
+    // Over the table.
     enum class Choosing : std::uint8_t { Nothing, Stores, Plan };
 
     void ground_clicked(const map::Position& at) override;
+    bool leg_pulled(std::size_t from, const map::Position& at) override;
+    void menu_wanted(const ui::MapSpot& spot) override;
     void waypoint_pressed(std::size_t i) override;
     void waypoint_dragged(std::size_t i, const map::Position& to) override;
     void waypoint_dropped() override;
@@ -103,12 +125,28 @@ private:
     void select(std::size_t i);
     void insert(const mission::Place& at);
     void insert_ahead();
+    // False if there are too many.
+    bool insert_between(std::size_t from, const mission::Place& at);
+    void insert_halfway(std::size_t from);
+    void set_kind(mission::Steerpoint::Kind kind);
     void next_kind();
     // After something was done with a key: the selected line has them again.
     void done(bool changed);
 
     void choose_from(Choosing what);
     void pick(std::size_t i);
+    // Hangs the store of this row on a station, or takes it away.
+    void hang(std::size_t row, std::size_t station);
+    void show_stores();
+
+    void mouse_pressed(Rml::Event& event);
+    void open_menu(std::vector<Action> actions, Rml::Vector2f at, bool with_keys);
+    void close_menu();
+    void act(std::size_t i);
+    void place_menu();
+    void open_line_menu(std::size_t i, Rml::Vector2f at, bool with_keys);
+    [[nodiscard]] std::vector<Action> actions_for(std::size_t i);
+    [[nodiscard]] std::vector<Action> actions_at(const ui::MapSpot& spot);
     void list_plans();
     void load(const std::filesystem::path& file);
     // Empty: done, else why not.
@@ -158,6 +196,9 @@ private:
     bool air_wanted_ = false;
     Choosing choosing_ = Choosing::Nothing;
     bool focus_choice_ = false;  // the one that is on, or the first, gets the keys
+    Rml::Vector2f mouse_;        // where a button was pressed last, pixels
+    bool menu_wanted_ = false;   // to be placed, once it has its size
+    bool menu_keys_ = false;     // it was opened with a key
 
     // What the screen shows.
     std::vector<Line> lines_;
@@ -169,6 +210,9 @@ private:
     std::string message_;
     std::vector<std::string> choices_;
     int chosen_ = -1;
+    bool choosing_stores_ = false;
+    std::vector<StoreRow> store_rows_;
+    std::vector<Action> actions_;  // none: no menu
     std::string selected_number_;
     std::string selected_name_;
     std::string position_;
