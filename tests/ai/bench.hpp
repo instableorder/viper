@@ -17,8 +17,9 @@
 namespace viper::ai_bench {
 
 inline constexpr double kDegPerRad = 57.29577951308232;
-inline constexpr double kKnots = 1852.0 / 3600.0;  // m/s
-inline constexpr double kFeet = 0.3048;            // m
+inline constexpr double kKnots = 1852.0 / 3600.0;            // m/s
+inline constexpr double kFeet = 0.3048;                      // m
+inline constexpr sim::Tick kDecide = sim::kBaseRateHz / 10;  // as often as an AI pilot decides
 
 struct Options {
     std::filesystem::path data = VIPER_DATA_DIR;
@@ -81,6 +82,8 @@ inline Frame frame_of(const world::Kinematics& k) {
 
 // The table data/ai/f16_load.csv against the flight model.
 [[nodiscard]] bool load_table(const Options& o);
+// The ground rule against pilots without sense (dives.cpp).
+[[nodiscard]] bool all_dives(const Options& o);
 // Measures it anew and writes it. False if the file cannot be written.
 [[nodiscard]] bool write_load_table(const Options& o);
 

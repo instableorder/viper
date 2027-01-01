@@ -229,6 +229,10 @@ const fm::F16& Flight::jet() const noexcept {
     return f16_->jet();
 }
 
+const fm::F16& Flight::jet(sim::SimId id) const noexcept {
+    return f16_->jet(id);
+}
+
 const RailSeeker& Flight::rail_seeker() const noexcept {
     return f16_->rail_seeker();
 }

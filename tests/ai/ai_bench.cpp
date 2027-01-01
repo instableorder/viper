@@ -6,6 +6,7 @@
 //   model
 //
 // load table: that file against the flight model (load_table.cpp).
+// dives: the ground rule keeps a reckless pilot alive (dives.cpp).
 // manoeuvres: what F16Vehicle makes of a Manoeuvre, without anything that decides: a break turn,
 // a slice, a loop and reversals, at three speeds, twelve jets in one world.
 // calm: an AI pilot holds a track, an altitude and a speed, turns by 90 degrees, climbs by
@@ -41,8 +42,6 @@ namespace flight = viper::flight;
 namespace fight = viper::fight;
 namespace world = viper::world;
 namespace dm = viper::core::dm;
-
-constexpr sim::Tick kDecide = sim::kBaseRateHz / 10;  // as often as an AI pilot decides
 
 // --- manoeuvres ----------------------------------------------------------------
 
@@ -326,6 +325,7 @@ int main(int argc, char** argv) {
         return write_load_table(o) ? 0 : 1;
     }
     bool ok = load_table(o);
+    ok &= all_dives(o);
     ok &= manoeuvres(o);
     ok &= calm(o, 0.0);
     ok &= calm(o, 30.0);

@@ -2,14 +2,17 @@
 // with. How well they fly is viper_ai_bench's business.
 #include "test_harness.hpp"
 
+#include <viper/ai/ground.hpp>
 #include <viper/ai/pilot.hpp>
 #include <viper/ai/steer.hpp>
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/flight/manoeuvre.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/world/components.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 
@@ -113,4 +116,49 @@ VIPER_TEST("ai pilot: goes on bit for bit after a snapshot, in the middle of a t
     a.world.run_until(4000);
     b.world.run_until(4000);
     CHECK(b.world.state_hash() == a.world.state_hash());
+}
+
+VIPER_TEST("ai ground: leaves a pilot alone who has room, and takes the jet from one who has not") {
+    Game game;
+    fl::Spawn spawn = in_the_air();
+    game.flying.session.flight.populate(game.world, spawn);
+    spawn.altitude = 1000.0;  // above flat ground at 570 m
+    const sim::Entity jet = game.flying.session.flight.spawn_ai(game.world, spawn);
+    const sim::Ecs& ecs = game.world.ecs();
+    const viper::world::Environment& env = game.flying.session.environment;
+    const fl::Flight& flight = game.flying.session.flight;
+    const ai::GroundData rule =
+        ai::PilotData::load(std::filesystem::path(VIPER_DATA_DIR) / "ai").ground;
+    const viper::fm::FlightData now = flight.jet(ecs.sim_id(jet)).flight_data(env.atmosphere());
+    viper::world::Kinematics motion = ecs.get<viper::world::Kinematics>(jet);
+    const sim::Vec3 up = -env.down(motion.ecef);
+
+    fl::Manoeuvre asked;
+    asked.load = 0.5;
+    asked.throttle = 0.3;
+    fl::Manoeuvre m = asked;
+    CHECK(!ai::keep_clear(false, m, motion, now, env, rule));
+    CHECK(m.load == asked.load && m.throttle == asked.throttle);
+
+    // Level it has 430 m; 60 degrees down that is not enough.
+    const double speed = sim::norm(motion.velocity);
+    motion.velocity = motion.velocity * 0.5 - up * (0.866 * speed);
+    CHECK(ai::clearance(motion, now, {}, 0.0, env, rule) < 100.0);
+    CHECK(ai::keep_clear(false, m, motion, now, env, rule));
+    CHECK(m.load > 5.0 && !m.upright);
+    CHECK(sim::dot(m.lift, up) > 0.4);
+}
+
+VIPER_TEST("ai pilot: told to fly into the ground, it does not") {
+    Game game;
+    game.flying.session.flight.populate(game.world, in_the_air());
+    const sim::Entity jet = game.flying.pilots.spawn(game.world, in_the_air());
+    game.world.ecs().get<ai::Pilot>(jet).altitude = -1000.0;
+    double least = 1e9;
+    while (game.world.tick() < 300 * sim::kBaseRateHz) {
+        game.world.step();
+        least = std::min(least, game.flying.session.environment.height_above_ground(
+                                    game.world.ecs().get<viper::world::Kinematics>(jet).ecef));
+    }
+    CHECK(least > 100.0 && least < 400.0);
 }

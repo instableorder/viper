@@ -87,8 +87,8 @@ void hold(Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k, const Flyi
 
 }  // namespace
 
-PilotData PilotData::load(const std::filesystem::path& csv) {
-    const std::map<std::string, double> c = fm::load_constants(csv);
+PilotData PilotData::load(const std::filesystem::path& ai_dir) {
+    std::map<std::string, double> c = fm::load_constants(ai_dir / "f16_pilot.csv");
     PilotData d;
     d.turn_time = fm::constant(c, "hold_turn_time");
     d.bank = fm::constant(c, "hold_bank") * kRadPerDeg;
@@ -98,12 +98,16 @@ PilotData PilotData::load(const std::filesystem::path& csv) {
     d.throttle_gain = fm::constant(c, "hold_throttle_gain");
     d.throttle_integral = fm::constant(c, "hold_throttle_integral");
     d.throttle_damping = fm::constant(c, "hold_throttle_damping");
+    d.ground = GroundData::load(c, ai_dir / "f16_load.csv");
+    for (std::size_t i = 0; i < d.ground.most_load.y.size(); ++i) {
+        c.emplace("load " + std::to_string(i), d.ground.most_load.y[i]);
+    }
     d.fingerprint = fingerprint_of(c);
     return d;
 }
 
 Pilots::Pilots(sim::World& world, flight::Flight& flight, const std::filesystem::path& data_dir)
-    : flight_(flight), data_(PilotData::load(data_dir / "ai" / "f16_pilot.csv")) {
+    : flight_(flight), data_(PilotData::load(data_dir / "ai")) {
     world.ecs().register_component<Pilot>();
     world.add_system(sim::RateGroup::Tactical, "ai.pilots", [this](sim::World& w) { think(w); });
     world.on_loaded([this](sim::World& w) {
@@ -111,7 +115,7 @@ Pilots::Pilots(sim::World& world, flight::Flight& flight, const std::filesystem:
             if (p.data != data_.fingerprint) {
                 VIPER_LOG_WARN("ai",
                                "an AI pilot was saved with other values than those of "
-                               "data/ai/f16_pilot.csv: it will fly differently");
+                               "data/ai/f16_*.csv: it will fly differently");
             }
         });
     });
@@ -138,11 +142,14 @@ sim::Entity Pilots::spawn(sim::World& world, const flight::Spawn& spawn) {
 
 void Pilots::think(sim::World& world) const {
     world.ecs().each<Pilot, flight::Manoeuvre, world::Kinematics>(
-        [&](sim::Entity, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k) {
+        [&](sim::Entity e, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k) {
             const Flying now = flying_of(k, flight_.environment());
             switch (p.task) {
                 case Task::Hold: hold(p, m, k, now, data_); break;
             }
+            const fm::FlightData air =
+                flight_.jet(world.ecs().sim_id(e)).flight_data(flight_.environment().atmosphere());
+            p.recovering = keep_clear(p.recovering, m, k, air, flight_.environment(), data_.ground);
         });
 }
 

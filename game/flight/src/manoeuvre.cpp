@@ -19,13 +19,13 @@ constexpr double kUprightLift = 0.5;
 // Farther than this from the wanted direction, rad, the jet rolls and hardly pulls.
 constexpr double kRollFirst = 1.2;
 constexpr double kRollFirstLoad = 1.5;  // g
+constexpr double kUnload = 0.8;         // g, less than 1 g when the lift points the other way
 // So much of a command goes through the trim inputs, as an autopilot's does, and only the rest
 // through the stick. The FLCS filters the stick's force before its breakout: a hand that makes
 // small corrections across it is always late, and the jet rocks.
 constexpr double kTrimmedLoad = 0.5;   // g
 constexpr double kTrimmedRoll = 10.0;  // deg/s
-// Roll damping acts when less than this is asked for, deg/s.
-constexpr double kFineRoll = 60.0;
+constexpr double kEitherWay = 3.0;     // rad
 
 // The stick force that asks for `value`: a gradient of the FLCS read backwards, past the breakout.
 double force_for(const fm::Table1& gradient, double value) {
@@ -104,15 +104,21 @@ Stick follow(Manoeuvre& m, const HandsData& hands, const fm::BodyState& jet,
 
     const sim::Vec3 right = sim::rotate(jet.attitude, {0.0, 1.0, 0.0});
     const sim::Vec3 top = sim::rotate(jet.attitude, {0.0, 0.0, -1.0});
-    const double off =
-        core::dm::atan2(sim::dot(lift.direction, right), sim::dot(lift.direction, top));
+    double off = core::dm::atan2(sim::dot(lift.direction, right), sim::dot(lift.direction, top));
+    if (std::abs(off) > kEitherWay) {
+        // Almost opposite: both ways are as long, so the one it rolls already, and no change of
+        // mind.
+        off = air.rates_dps.x < 0.0 ? -std::abs(off) : std::abs(off);
+    }
     const double gain = m.upright ? hands.calm_roll_gain : hands.roll_gain;
     const double rate = m.upright ? hands.calm_roll_rate : hands.roll_rate;
     const double roll = std::clamp(off * kDegPerRad * gain, -rate, rate);
-    const double damping =
-        std::abs(roll) < kFineRoll ? hands.roll_damping * (air.rates_dps.x - roll) : 0.0;
+    const double damping = hands.roll_damping * (air.rates_dps.x - roll);
 
-    double load = 1.0 + (lift.load - 1.0) * std::max(0.0, core::dm::cos(off));
+    // On its way round from its back it unloads: what it pulled there would go towards the ground,
+    // and it rolls faster without.
+    const double towards = core::dm::cos(off);
+    double load = towards > 0.0 ? 1.0 + (lift.load - 1.0) * towards : 1.0 + kUnload * towards;
     if (std::abs(off) > kRollFirst) {
         load = std::min(load, kRollFirstLoad);
     }
