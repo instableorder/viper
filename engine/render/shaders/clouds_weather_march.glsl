@@ -140,7 +140,9 @@ vec3 weather_glow_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, vec3 t
     weather_facing *= (1.0 - smoothstep(3.0, 14.0, tau)) * (1.0 - smoothstep(4.0, 10.0, foot));
     // Over a depth u light meets n droplets as often as exp(-u) u^n / n! says.
     float u = tau + seen_through;
-    return WEATHER_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, WEATHER_GLOW_STRAIGHT * vec3(u, u * u / 2.0, u * u * u / 6.0))));
+    // Depths read from a coarser field are too even, without the thin places where most of this light gets through (against followed light).
+    float straight = WEATHER_GLOW_STRAIGHT * sqrt(coarse);
+    return WEATHER_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, straight * vec3(u, u * u / 2.0, u * u * u / 6.0))));
 }
 
 // Light that goes every way alike.

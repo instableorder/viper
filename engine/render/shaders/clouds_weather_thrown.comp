@@ -64,12 +64,13 @@ float ground_in_sun(vec3 from, vec3 dir) {
 }
 // Sunlight that comes straight to a place, over all of it. It fades within some 20 m of cloud, and a cell is far wider: between one in the
 // cloud and one outside its rim would lie in the shade, and lit sides would get half the light. So the last 170 m of the way are followed
-// through the droplets. Through the same ones that throw the light, or more would be thrown than comes in.
+// through the droplets, and more of it in coarser boxes, whose cells are wider: else far clouds are dark. Through the same ones that throw
+// the light, or more would be thrown than comes in.
 float in_the_sun(vec3 at) {
     float part = 16.0;
     float gone = 0.0;
     float deep = 0.0;
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < 4 + 2 * pc.box; ++k) {
         deep += part * droplets(at + (gone + 0.5 * part) * pc.to_sun.xyz);
         gone += part;
         part *= 1.7;
@@ -126,7 +127,8 @@ vec3 gathered(vec3 at, float top) {
 }
 
 // Where the cloud in a cell is, or if there is none the one around it. Light is wanted where droplets are, and many a cell at a rim has its
-// middle in the air, where there is less: gathered there, clouds would get darker turn by turn.
+// middle in the air, where there is less: gathered there, clouds would get darker turn by turn. In coarser boxes not all the way there: their
+// cells are so wide that it would lead past the sunlit side, deep into the cloud.
 vec3 cloud_around(vec3 at, vec3 cell) {
     vec3 sum = vec3(0.0);
     float all = 0.0;
@@ -136,7 +138,7 @@ vec3 cloud_around(vec3 at, vec3 cell) {
         sum += here * off;
         all += here;
     }
-    return all > 1.0e-4 ? at + 0.5 * sum / all * cell : at;
+    return all > 1.0e-4 ? at + 0.5 * pow(0.7, float(pc.box)) * sum / all * cell : at;
 }
 
 // The middle of a cell. In a box its layers are counted from its first.
