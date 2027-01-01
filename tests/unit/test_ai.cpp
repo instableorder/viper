@@ -160,7 +160,7 @@ VIPER_TEST("ai pilot: told to fly into the ground, it does not") {
     const sim::Entity jet = game.flying.pilots.spawn(game.world, in_the_air());
     game.world.ecs().get<ai::Pilot>(jet).altitude = -1000.0;
     double least = 1e9;
-    while (game.world.tick() < 300 * sim::kBaseRateHz) {
+    while (game.world.tick() < sim::Tick{300} * sim::kBaseRateHz) {
         game.world.step();
         least = std::min(least, game.flying.session.environment.height_above_ground(
                                     game.world.ecs().get<viper::world::Kinematics>(jet).ecef));
@@ -222,7 +222,7 @@ VIPER_TEST("ai pilot: flies the route in its own computer, and the pilot's keys 
     game.world.step();
     CHECK(av::Navigation::of(game.world, player)->selected == 2);
     CHECK(av::Navigation::of(game.world, id)->selected == 0);
-    game.world.run_until(100 * sim::kBaseRateHz);  // 7 NM to the first
+    game.world.run_until(sim::Tick{100} * sim::kBaseRateHz);  // 7 NM to the first
     CHECK(av::Navigation::of(game.world, id)->selected == 1);
     CHECK(av::Navigation::of(game.world, player)->selected == 2);
 

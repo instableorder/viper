@@ -17,8 +17,9 @@
 namespace viper::ai_bench {
 
 inline constexpr double kDegPerRad = 57.29577951308232;
-inline constexpr double kKnots = 1852.0 / 3600.0;            // m/s
-inline constexpr double kFeet = 0.3048;                      // m
+inline constexpr double kKnots = 1852.0 / 3600.0;                                   // m/s
+inline constexpr double kFeet = 0.3048;                                             // m
+inline constexpr const char* kHeavy = "-,kestrel,-,tank370,-,tank370,-,kestrel,-";  // stores
 inline constexpr sim::Tick kDecide = sim::kBaseRateHz / 10;  // as often as an AI pilot decides
 
 struct Options {

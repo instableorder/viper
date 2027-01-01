@@ -108,7 +108,7 @@ bool dives(const Options& o, const char* name, const sim::Ground& ground, double
         spawn.tas = between(300.0, 600.0) * kKnots;
         spawn.fuel_fraction = between(0.2, 1.0);
         if (i % 3 == 0) {
-            spawn.loadout = *fm::parse_loadout("-,kestrel,-,tank370,-,tank370,-,kestrel,-");
+            spawn.loadout = fm::parse_loadout(kHeavy).value_or(spawn.loadout);
         }
         pilots.push_back({.jet = range.flying.session.flight.spawn_ai(range.world, spawn)});
     }

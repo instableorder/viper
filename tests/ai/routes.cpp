@@ -175,17 +175,18 @@ bool all_routes(const Options& o) {
     std::printf("routes\n  %-11s %4s  %6s %6s %6s %6s %6s  %11s  %s\n", "", "wind", "turn", "over",
                 "late s", "ft off", "lowest", "circle NM", "saved");
     std::string error;
-    std::optional<mission::Plan> ranges =
+    const std::optional<mission::Plan> plan =
         mission::load_plan(o.data / "routes" / "ranges.route", error);
-    if (!check(ranges.has_value(), error)) {
-        return false;
+    if (!plan) {
+        return check(false, error);
     }
+    mission::Route ranges = plan->route;
     // The last leg is a landing; until they can do that, it ends above the field.
-    ranges->route.back().altitude_ft = 5000.0;
-    ranges->route.back().speed_kt = 300.0;
+    ranges.back().altitude_ft = 5000.0;
+    ranges.back().speed_kt = 300.0;
     const sim::FlatGround plain{570.0};
-    bool ok = fly(o, "ranges", ranges->route, 1, 0.0, plain, {});
-    ok &= fly(o, "ranges-wind", ranges->route, 1, 20.0, plain, {});
+    bool ok = fly(o, "ranges", ranges, 1, 0.0, plain, {});
+    ok &= fly(o, "ranges-wind", ranges, 1, 20.0, plain, {});
     ok &= fly(o, "sharp",
               {at(36.0, -115.0, 15000.0), at(36.6, -115.0, 15000.0), at(36.1, -114.63, 15000.0),
                at(36.1, -114.0, 15000.0)},

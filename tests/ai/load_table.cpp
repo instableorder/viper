@@ -41,12 +41,13 @@ Loads measure(const Options& o) {
     const fm::Atmosphere air;
     Loads least;
     least.fill(kPull);
-    for (const char* loadout : {"-,-,-,-,-,-,-,-,-", "-,kestrel,-,tank370,-,tank370,-,kestrel,-"}) {
+    for (const char* loadout : {"-,-,-,-,-,-,-,-,-", kHeavy}) {
         for (const double fuel : {0.2, 0.9}) {
             for (const double height : {1500.0, 5000.0, 9000.0, 12000.0}) {
                 for (const double mach : {0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1}) {
                     fm::F16 jet{data};
-                    jet.set_loadout(*fm::parse_loadout(loadout));
+                    jet.set_loadout(
+                        fm::parse_loadout(loadout).value_or(decltype(flight::Spawn::loadout){}));
                     if (!jet.place_in_air(0.63, -2.0, height, 0.0,
                                           mach * fm::isa(height).sound_speed, air, fuel)) {
                         continue;

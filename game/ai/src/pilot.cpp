@@ -100,7 +100,9 @@ double climb_for_ground(const Course& c, const world::Kinematics& k, const Flyin
     const double turn = side_of(d.bank) / ground_speed * kStep;
     sim::Vec3 ecef = k.ecef;
     double least = -1e9;
-    for (double t = kStep; t <= d.keep_look; t += kStep) {
+    const int steps = static_cast<int>(d.keep_look / kStep);
+    for (int i = 1; i <= steps; ++i) {
+        const double t = kStep * i;
         track += std::clamp(dm::wrap_pi(c.track - track), -turn, turn);
         ecef += (now.ned.north * dm::cos(track) + now.ned.east * dm::sin(track)) *
                 (ground_speed * kStep);

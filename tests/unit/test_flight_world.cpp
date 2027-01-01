@@ -301,7 +301,8 @@ VIPER_TEST("flight world: wingmen fly the route from where it is, at the speeds 
         CHECK(nav != nullptr && std::abs(nav->speed_kt[2] - 449.5) < 1.5);
     }
     CHECK(side == 900.0);
-    CHECK(game.flying.fight.destination(game.world)->number == 3);
+    const auto to = game.flying.fight.destination(game.world);
+    CHECK(to && to->number == 3);
     game.fly(5);
     Game again;
     CHECK(again.load(state_of(start)));
