@@ -211,7 +211,7 @@ turrets some hundred metres wide share a flat base, three stand high and apart, 
 lean on them; a turret is a pile of a few bubbles, each of them carries lobes, and those
 carry knobs, wide ones narrower knobs again. A large cloud is many turrets grown together, not wide ones. They are not blended into each other: sharp creases
 between round heads make puffs, soft joints look molten. Crowns are fresh and stand far out, flanks and old turrets are
-flatter and softer. Knobs too small for the field come out of the small tile, twice as fine again right before the eye.
+flatter and softer. Knobs too small for the field, and the fibres of what dissolves, come out of a small tile (`clouds_weather_noise.comp`).
 
 *Light that glows* follows what light does in droplets. Its numbers are fitted to pictures of the same clouds made by following light from
 droplet to droplet, thousands of ways to a pixel: cumulus agree to 3 to 8 of 255 levels, sheets to 4 to 12. It has two parts. Sunlight that has met up to four droplets shows what is small (`weather_glow_lit`): each
@@ -256,14 +256,28 @@ four it lies between: it overshoots, and from frame to frame that adds up to whi
 `march_extent_by_angle`; the first 400 m in front of the picture both eyes share coarser still, `QualityNumbers::close_scale`), from the layer's entry to the resolved depth, the layer's exit or the end of the clouds' range (`Weather::reach`). The
 time it takes hangs first on the few rays that look most often, level ones that pass close to many clouds
 on their way to the horizon. So there is a hard limit of looks (`QualityNumbers::steps`). In clear air a ray goes on as far as the
-map says that there is no cloud; its steps grow with the distance, as the size of a march pixel does; and one that falls
+map and the field say that there is no cloud; its steps grow with the distance, as the size of a march pixel does; and one that falls
 behind takes longer steps, just long enough to get to its end (`cloud_pace`).
+
+*In pieces.* Where there may be cloud a ray goes on in pieces of some 5 m and more (`weather_piece`), in air as in cloud, and adds up what
+is there. In each it asks the field at both ends and the smallest eddies at four places at once. The card does four looks in hardly more
+time than one, so they are 1.2 m apart near the eye. The light is worked out in the middle of what is seen (`weather_light_up`), and how
+fast it changes there is taken into account (`weather_evenly`).
+
+*Rays beside each other have to look at places beside each other,* and nothing that shows may hang on a yes or no. Wherever two
+neighbours differ by a step, one hits a thin sheet that the other misses, or small eddies are left out from one look to the next, there is
+a line in the picture: contour lines on clouds and torn stripes at their rims, which wander as the eye moves, like an oil film. So a ray
+does not look for the rim of a cloud to step through it from there. Whoever changes the march can see how far it is from right: with
+`WEATHER_APART` 0.01, `WEATHER_APART_FAR` 0.1, light at every hundredth of what is seen and as many looks as it likes it is as good as
+exact, and the clouds of a headset take 5 to 19 ms. That shows what the looks get wrong, not what the light does: a line where one march
+takes over from another, at 400 m or 3.5 km, is in both. And compare with two eyes as well (`--two-eyes`): the picture they share takes
+coarser looks.
 
 *The ray inspector* (`clouds_rays.hpp`, `clouds_rays.glsl`) shows what the rays do. Debug view `rays` (`--debug-view`, console
 `render view`, or F5): red for steps in cloud, green for looks for cloud in clear air, blue for looks at the light. `waiting`: green for work the rays
 of a pixel needed, red for what the card did there because others in their group needed it. Every 5 s the log has the counts of each
 march, and with `--views` the row has them (`clouds.rays`): looks of each kind per ray, how often groups did them (`runs`, what the
-time hangs on), and how many of a group needed them (`busy`). The marches are other shaders then, with counters: their times mean
+time hangs on), and how many of a group needed them (`busy`). A piece counts as one look. The marches are other shaders then, with counters: their times mean
 nothing, the clouds are the same. Only for the weather's clouds with a far view.
 The haze volume is applied at the cloud's mean distance. Only the ray's first piece in the
 layer is marched: seen from inside or above, cloud that a ray would meet again beyond the horizon's dip

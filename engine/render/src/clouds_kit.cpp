@@ -255,7 +255,7 @@ void CloudsKit::destroy(Stirred& stirred) {
 
 Image CloudsKit::small_eddies() {
     constexpr std::uint32_t kGroups = VIPER_WEATHER_NOISE_SIZE / 8;
-    Image made = image(volume(VK_FORMAT_R8G8B8A8_UNORM, VIPER_WEATHER_NOISE_SIZE,
+    Image made = image(volume(VK_FORMAT_R8G8_UNORM, VIPER_WEATHER_NOISE_SIZE,
                               VIPER_WEATHER_NOISE_SIZE, VIPER_WEATHER_NOISE_LEVELS),
                        "weather noise");
     if (!ok_) {

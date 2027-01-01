@@ -79,10 +79,11 @@ struct QualityNumbers {
 // The march scale asked for, or the quality's own for 0.
 [[nodiscard]] double effective_scale(double requested, Quality q) noexcept;
 
-// The most places a ray looks at along its way or the quality's own for 0. A ray that runs short
-// takes longer steps, so it always gets to its end (cloud_pace, shaders/clouds_ray.h). A few rays
-// along the horizon need the most, and the GPU's time hangs on them: this limit is the first thing
-// to turn.
+// The most places a ray looks at along its way or the quality's own for 0, where a piece with four
+// looks at the smallest eddies counts as one (shaders/clouds_weather_march.glsl). A ray that runs
+// short takes longer steps, so it always gets to its end (cloud_pace, shaders/clouds_ray.h). A few
+// rays along the horizon need the most, and the GPU's time hangs on them: this limit is the first
+// thing to turn.
 inline constexpr std::uint32_t kMostSteps = 1024;
 [[nodiscard]] std::uint32_t effective_steps(std::uint32_t requested, Quality q) noexcept;
 

@@ -115,14 +115,26 @@ vec2 weather_shape_relief(float voxel, float crisp) {
     return min(voxel, WEATHER_RELIEF_MOST) * vec2(heads, wisps);
 }
 
-// The droplets (g/kg) `inside` metres within a shape, on average over `foot` metres. Growing cloud is full of
+// The droplets `inside` metres within a shape, on average over `foot` metres, over the most there is. Growing cloud is full of
 // them right behind its rim, one that dissolves is thin all through, and one sees far into its rim.
-float weather_shape_water(float inside, float crisp, float up, float foot) {
-    float firm = smoothstep(0.10, 0.42, crisp);
-    float x = clamp((inside + 0.5 * foot) / (mix(mix(120.0, 34.0, firm), 8.0, smoothstep(0.42, 0.75, crisp)) + foot), 0.0, 1.0);
-    // Air that rises gives up more and more water: the heads of towers are the densest. Also what dissolves is dense in its middle.
+float weather_firm(float crisp) { return smoothstep(0.10, 0.42, crisp); }
+float weather_shape_wide(float crisp) { return mix(mix(120.0, 34.0, weather_firm(crisp)), 8.0, smoothstep(0.42, 0.75, crisp)); }
+float weather_shape_ramp(float inside, float crisp, float foot) {
+    float x = clamp((inside + 0.5 * foot) / (weather_shape_wide(crisp) + foot), 0.0, 1.0);
+    return mix(x * x, x, weather_firm(crisp));
+}
+vec4 weather_shape_ramp(vec4 inside, float crisp, float foot) {
+    vec4 x = clamp((inside + 0.5 * foot) / (weather_shape_wide(crisp) + foot), 0.0, 1.0);
+    return mix(x * x, x, weather_firm(crisp));
+}
+// The most there is (g/kg). Air that rises gives up more and more water: the heads of towers are the densest. Also what dissolves is dense in
+// its middle.
+float weather_shape_most(float inside, float crisp, float up) {
     float risen = mix(0.5, VIPER_WEATHER_SHAPE_WATER, smoothstep(0.0, 1800.0, up));
-    return mix(0.25 * risen + 0.30 * smoothstep(90.0, 260.0, inside), risen, firm) * mix(x * x, x, firm);
+    return mix(0.25 * risen + 0.30 * smoothstep(90.0, 260.0, inside), risen, weather_firm(crisp));
+}
+float weather_shape_water(float inside, float crisp, float up, float foot) {
+    return weather_shape_most(inside, crisp, up) * weather_shape_ramp(inside, crisp, foot);
 }
 
 // The droplets (g/kg) in a place that the field holds `f` for, on average over `foot` metres.
