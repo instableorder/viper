@@ -1,3 +1,5 @@
+#include "chart_lines.hpp"
+
 #include <viper/core/log.hpp>
 #include <viper/map/route_labels.hpp>
 #include <viper/ui/map_element.hpp>
@@ -36,17 +38,11 @@ constexpr float kFromMark = 18.0F;  // so far the course stays away from the sig
 constexpr float kToMark = 22.0F;
 constexpr double kMarkReach = 30.0;
 
-const Rml::Colourb kRouteColour{245, 242, 234};
-const Rml::Colourb kSignColour{11, 15, 36};  // within its outline
-constexpr float kRouteWidth = 1.8F;          // dp, as all of these
-constexpr float kRouteEdgeWidth = 4.0F;
-constexpr float kSignRadius = 5.5F;
+constexpr float kRouteEdgeWidth = 4.0F;  // dp, as all of these
 constexpr float kTickWidth = 1.4F;
 constexpr float kTickHalf = 4.5F;
 constexpr double kTickMiles = 10.0;  // not dp
 constexpr double kTickFree = 3.5;    // miles, before the steerpoint
-const Rml::Colourb kSelectedColour{242, 163, 27};
-const Rml::Colourb kBadColour{255, 107, 87};
 constexpr double kSameSign = 10.0;   // closer together they have one label
 constexpr double kLetter = 9.5;      // wide
 constexpr double kLine = 16.0;       // high
@@ -57,67 +53,6 @@ constexpr std::array kEvents{Rml::EventId::Mousemove,   Rml::EventId::Mouseout,
                              Rml::EventId::Mousedown,   Rml::EventId::Click,
                              Rml::EventId::Drag,        Rml::EventId::Dragend,
                              Rml::EventId::Mousescroll, Rml::EventId::Keydown};
-
-// A line whose edges fade out over a pixel: smooth without multisampling.
-void add_line(Rml::Mesh& mesh, Rml::Vector2f a, Rml::Vector2f b, float width, Rml::Colourb colour) {
-    const Rml::Vector2f along = (b - a).Normalise();
-    const Rml::Vector2f across{-along.y, along.x};
-    const float inner = std::max(0.0F, width * 0.5F - 0.5F);
-    const float outer = width * 0.5F + 0.5F;
-    const Rml::ColourbPremultiplied nothing{0, 0, 0, 0};
-    const std::array<std::pair<float, Rml::ColourbPremultiplied>, 4> edges{{
-        {-outer, nothing},
-        {-inner, colour.ToPremultiplied()},
-        {inner, colour.ToPremultiplied()},
-        {outer, nothing},
-    }};
-    const auto first = static_cast<int>(mesh.vertices.size());
-    for (const auto& [offset, shade] : edges) {
-        for (const Rml::Vector2f end : {a, b}) {
-            mesh.vertices.push_back({end + across * offset, shade, {}});
-        }
-    }
-    for (int strip = first; strip < first + 6; strip += 2) {
-        for (const int corner : {0, 1, 2, 2, 1, 3}) {
-            mesh.indices.push_back(strip + corner);
-        }
-    }
-}
-
-// A closed shape around a point, of a colour within its outline.
-void add_sign(Rml::Mesh& mesh, Rml::Vector2f at, const MapWaypoint& w, float dp) {
-    const MapWaypoint::Sign sign = w.sign;
-    const Rml::ColourbPremultiplied within =
-        (w.selected ? kSelectedColour : kSignColour).ToPremultiplied();
-    int corners = 20;
-    float radius = kSignRadius;
-    float turned = 0.0F;  // of the first corner, clockwise from up
-    if (sign == MapWaypoint::Sign::Square) {
-        corners = 4;
-        radius *= 1.3F;
-        turned = Rml::Math::RMLUI_PI * 0.25F;
-    } else if (sign == MapWaypoint::Sign::Triangle) {
-        corners = 3;
-        radius *= 1.5F;
-    }
-    std::vector<Rml::Vector2f> outline;
-    for (int i = 0; i <= corners; ++i) {
-        const float angle = turned + 2.0F * Rml::Math::RMLUI_PI * static_cast<float>(i) /
-                                         static_cast<float>(corners);
-        outline.push_back(at + Rml::Vector2f{std::sin(angle), -std::cos(angle)} * (radius * dp));
-    }
-    const auto middle = static_cast<int>(mesh.vertices.size());
-    mesh.vertices.push_back({at, within, {}});
-    for (const Rml::Vector2f corner : outline) {
-        mesh.vertices.push_back({corner, within, {}});
-    }
-    for (int i = 1; i <= corners; ++i) {
-        mesh.indices.insert(mesh.indices.end(), {middle, middle + i, middle + i + 1});
-    }
-    for (std::size_t i = 1; i < outline.size(); ++i) {
-        add_line(mesh, outline[i - 1], outline[i], kRouteWidth * dp, kRouteColour);
-    }
-}
 
 map::Point point(Rml::Vector2f v) {
     return {static_cast<double>(v.x), static_cast<double>(v.y)};
@@ -445,10 +380,8 @@ void MapElement::draw_route(Rml::Mesh& mesh, const std::vector<Rml::Vector2f>& a
                 continue;
             }
             const MapWaypoint& to = content_.route[i];
-            const Rml::Colourb colour = edge            ? kRunwayEdge
-                                        : to.leg_is_bad ? kBadColour
-                                        : to.selected   ? kSelectedColour
-                                                        : kRouteColour;
+            const Rml::Colourb colour =
+                edge ? kRunwayEdge : route_colour(to.selected, to.leg_is_bad);
             const float wider = edge ? kRouteEdgeWidth - kRouteWidth : 0.0F;
             add_line(mesh, at[i - 1], at[i], (kRouteWidth + wider) * pixels, colour);
             const Rml::Vector2f leg = at[i] - at[i - 1];
@@ -463,7 +396,7 @@ void MapElement::draw_route(Rml::Mesh& mesh, const std::vector<Rml::Vector2f>& a
         }
     }
     for (std::size_t i = 0; i < at.size(); ++i) {
-        add_sign(mesh, at[i], content_.route[i], pixels);
+        add_sign(mesh, at[i], content_.route[i].sign, content_.route[i].selected, pixels);
     }
 }
 

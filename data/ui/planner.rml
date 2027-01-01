@@ -51,7 +51,7 @@
         stpt:hover { background-color: #2b2e8366; }
         stpt.on { padding-left: 16dp; border-left: 4dp var(--go); background-color: var(--ink); }
         stpt.on .sign { image-color: var(--go); }
-        stpt .speed.bad { color: var(--bad); }
+        stpt .speed.bad, stpt .alt.bad { color: var(--bad); }
         .sum { flex: none; height: 36dp; margin: 0 -20dp; border-bottom-width: 0; border-top: 1dp var(--night-soft); font-weight: 700; }
         #lines slidertrack { background-color: var(--night-soft); }
         #lines sliderbar { background-color: var(--night-line); }
@@ -76,15 +76,19 @@
         #fly { margin-top: 12dp; padding: 0; background-color: var(--go); border-width: 0; font-weight: 800; font-size: 24dp; line-height: 54dp; letter-spacing: 4dp; color: var(--night); nav-left: #selected; }
         #fly:hover, #fly:focus-visible { background-color: var(--go-bright); }
 
-        #view { position: absolute; left: 500dp; right: 0; top: 0; bottom: 36dp; overflow: hidden; clip: always; }
-        .status { position: absolute; left: 500dp; right: 0; bottom: 0; height: 36dp; box-sizing: border-box; display: flex; align-items: center; gap: 28dp; padding: 0 20dp; overflow: hidden; border-top: 1dp var(--night-soft); }
+        #strip { position: absolute; left: 500dp; right: 0; bottom: 0; height: 180dp; }
+        #view { position: absolute; left: 500dp; right: 0; top: 0; bottom: 216dp; overflow: hidden; clip: always; }
+        .status { position: absolute; left: 500dp; right: 0; bottom: 180dp; height: 36dp; box-sizing: border-box; display: flex; align-items: center; gap: 28dp; padding: 0 20dp; overflow: hidden; border-top: 1dp var(--night-soft); border-bottom: 1dp var(--night-soft); }
         .status .pair { display: flex; gap: 10dp; }
         .status .fill { flex: 1; }
         #scale { height: 7dp; border-left: 1.5dp var(--paper-high); border-right: 1.5dp var(--paper-high); border-bottom: 1.5dp var(--paper-high); }
 
         @media (max-width: 1599dp) {
             .head { margin-top: 4dp; }
-            .status .pair.minor { display: none; }
+            .status .pair.minor, .band.minor { display: none; }
+            #strip { height: 130dp; }
+            #view { bottom: 166dp; }
+            .status { bottom: 130dp; }
         }
     </style>
 </head>
@@ -98,6 +102,8 @@
         <div class="value">0</div><div id="scale"/><div class="value">{{scale_miles}} NM</div>
     </div>
 
+    <profile id="strip"></profile>
+
     <div id="dock">
         <div class="top"><div id="plan" class="title left">{{title}}</div><key class="quiet" data-if="can_save" data-event-click="choose_plan()">Load</key><key class="quiet" data-if="can_save" data-event-click="edit_flight('plan')">Save</key><key class="quiet" data-event-click="choose('back')">Menu</key></div>
         <div class="band">
@@ -108,7 +114,7 @@
         </div>
         <div class="line head"><div class="sign"/><div class="number">#</div><div class="who">STPT</div><div class="alt">ALT FT</div><div class="speed">KT</div><div class="course">HDG</div><div class="miles">NM</div><div class="time">TOS Z</div></div>
         <div id="lines">
-            <stpt class="line" data-for="line : lines" data-class-on="it_index == selected" data-attr-id="it_index == selected ? 'selected' : ''" data-event-focus="select(it_index)"><div data-attr-class="'sign ' + line.kind" data-event-click="next_kind(it_index)"/><div class="number">{{line.number}}</div><div class="who left" data-event-click="edit(it_index, 'name')">{{line.name}}</div><div class="alt" data-event-click="edit(it_index, 'alt')">{{line.altitude}}</div><div class="speed" data-class-bad="line.bad" data-class-own="line.own_speed" data-event-click="edit(it_index, 'speed')">{{line.speed}}</div><div class="course">{{line.course}}</div><div class="miles">{{line.miles}}</div><div class="time" data-class-own="line.own_time" data-event-click="edit(it_index, 'time')">{{line.time}}</div></stpt>
+            <stpt class="line" data-for="line : lines" data-class-on="it_index == selected" data-attr-id="it_index == selected ? 'selected' : ''" data-event-focus="select(it_index)"><div data-attr-class="'sign ' + line.kind" data-event-click="next_kind(it_index)"/><div class="number">{{line.number}}</div><div class="who left" data-event-click="edit(it_index, 'name')">{{line.name}}</div><div class="alt" data-class-bad="line.low" data-event-click="edit(it_index, 'alt')">{{line.altitude}}</div><div class="speed" data-class-bad="line.bad" data-class-own="line.own_speed" data-event-click="edit(it_index, 'speed')">{{line.speed}}</div><div class="course">{{line.course}}</div><div class="miles">{{line.miles}}</div><div class="time" data-class-own="line.own_time" data-event-click="edit(it_index, 'time')">{{line.time}}</div></stpt>
         </div>
         <div class="line sum"><div class="sign"/><div class="number"/><div class="who">Total</div><div class="miles">{{total_miles}}</div><div class="time">{{total_time}}</div></div>
         <div class="remarks" data-if="remarks.size > 0" data-class-bad="has_warning"><p data-for="remark : remarks"><span data-class-warning="remark.warning">{{remark.text}}</span></p></div>
@@ -117,6 +123,11 @@
         <div class="band">
             <div class="f"><div class="name">Steerpoint</div><div class="value">{{selected_number}} {{selected_name}}</div></div>
             <div class="f"><div class="name">Position</div><div class="value">{{position}}</div></div>
+        </div>
+        <div class="band minor">
+            <div class="f"><div class="name">Leg</div><div class="value">{{leg}}</div></div>
+            <div class="f"><div class="name">Highest ground</div><div class="value">{{highest}}</div></div>
+            <div class="f"><div class="name">Least clearance</div><div class="value">{{clearance}}</div></div>
         </div>
         <div class="keys">
             <key class="quiet" data-event-click="insert()">Insert</key>

@@ -47,10 +47,9 @@ map::Position away(const map::Position& from, double bearing_deg, double miles) 
 
 // The part of the map that has all of its marks, its route and Nellis on it, with some room around
 // them, and is no narrower than `kLeast`.
-map::Box part_with(const ui::MapContent& content) {
+map::Box part_with(const ui::MapContent& content, double room_above) {
     constexpr double kLeast = 50.0;  // nautical miles
     constexpr double kRoomBeside = 14.0;
-    constexpr double kRoomAbove = 13.0;
     constexpr map::Position kNellis{36.236, -115.034};
     map::Box box{kNellis.lat_deg, kNellis.lat_deg, kNellis.lon_deg, kNellis.lon_deg};
     const auto include = [&box](const map::Position& at) {
@@ -71,7 +70,7 @@ map::Box part_with(const ui::MapContent& content) {
         low -= more;
         high += more;
     };
-    widen(box.south, box.north, 60.0, kRoomAbove);
+    widen(box.south, box.north, 60.0, room_above);
     widen(box.west, box.east, 60.0 * std::cos(kNellis.lat_deg * kDegree), kRoomBeside);
     return box;
 }
@@ -90,7 +89,7 @@ ui::MapContent on_the_map(const fight::Start& start, const char* where) {
         content.courses.push_back({jet, bandit});
     }
     content.route = waypoints(start.route);
-    content.part = part_with(content);
+    content.part = part_with(content, 13.0);
     return content;
 }
 
@@ -139,7 +138,8 @@ std::string wind_text(const flight::Spawn& spawn) {
 map::Box part_around(const std::vector<ui::MapWaypoint>& route) {
     ui::MapContent content;
     content.route = route;
-    return part_with(content);
+    constexpr double kLittle = 5.0;  // or a wide map shows what is beyond the theatre
+    return part_with(content, kLittle);
 }
 
 std::vector<ui::MapWaypoint> waypoints(const mission::Route& route) {

@@ -3,7 +3,9 @@
 # SDL glue (system interface, key and mouse conversion) is RmlUi's own
 # platform file, compiled here; its renderer backends are not used.
 add_library(viper_ui STATIC
+  src/chart_lines.cpp
   src/map_element.cpp
+  src/profile_element.cpp
   src/ui.cpp
   "${rmlui_SOURCE_DIR}/Backends/RmlUi_Platform_SDL.cpp")
 add_library(viper::ui ALIAS viper_ui)

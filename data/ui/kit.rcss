@@ -228,6 +228,13 @@ mark.leg div { height: 22dp; }
 mark.waypoint { width: 120dp; margin: -11dp 0 0 -60dp; text-align: center; font-weight: 700; color: var(--paper-high); font-effect: outline(2dp #0b0f24); }
 mark.waypoint.on { color: var(--go); }
 
+/* --- A route from the side (viper/ui/profile_element.hpp). ---------------------------- */
+profile { display: block; }
+profile mark.number { width: 60dp; margin-left: -30dp; text-align: center; }
+profile mark.number.on { font-weight: 700; color: var(--go); }
+profile mark.feet { width: 68dp; margin-top: -11dp; text-align: right; }
+profile mark.miles { width: 80dp; margin-left: -40dp; text-align: center; }
+
 mark.start, mark.bandit { width: 0; height: 0; }
 mark .sign { position: absolute; }
 mark .side { position: absolute; left: 26dp; top: -16dp; width: 400dp; }

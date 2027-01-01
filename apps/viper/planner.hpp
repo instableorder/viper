@@ -40,10 +40,10 @@ public:
     // `common`: the date of the flight, and what to begin with: time, wind and stores, and the
     // route, if it has one.
     // `choose`: hears what one chose: "fly-plan" or "back".
-    // `plans`: the folder where plans are kept, empty for none.
+    // `theatre`: its directory. `plans`: the folder where plans are kept, empty for none.
     Planner(Rml::Context& context, const std::filesystem::path& data,
-            const std::filesystem::path& plans, const fight::Start& common,
-            std::function<void(std::string_view)> choose);
+            const std::filesystem::path& theatre, const std::filesystem::path& plans,
+            const fight::Start& common, std::function<void(std::string_view)> choose);
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
     Planner(Planner&&) = delete;
@@ -81,7 +81,8 @@ private:
         std::string kind;
         bool own_speed = false;
         bool own_time = false;
-        bool bad = false;
+        bool bad = false;  // the speed
+        bool low = false;  // the leg goes through the ground
     };
     struct Remark {
         bool warning = false;
@@ -127,6 +128,7 @@ private:
 
     void refresh();
     void show_on_map(const mission::Timetable& table);
+    void show_from_the_side(const mission::Timetable& table);
     void show_scale();
 
     Rml::Context& context_;
@@ -142,6 +144,9 @@ private:
     mission::Plan saved_;                       // as its file has it
     std::string write_over_;                    // asked whether to, for this name
     std::vector<std::filesystem::path> files_;  // that one can pick from
+    std::vector<PlanCheck::LegGround> legs_;    // as of the last answer, as bad_
+    std::vector<ui::ProfileGround> ground_;     // the same
+    std::uint64_t answered_ = 0;                // the revision of that
     std::uint64_t asked_;                       // the revision that was last asked about
     std::vector<bool> bad_;                     // by leg, as of the last answer
     std::string typed_;                         // what is being typed, or empty
@@ -167,6 +172,9 @@ private:
     std::string selected_number_;
     std::string selected_name_;
     std::string position_;
+    std::string leg_;
+    std::string highest_;
+    std::string clearance_;
     std::string date_;
     std::string takeoff_;
     std::string wind_;

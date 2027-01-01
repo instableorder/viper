@@ -48,6 +48,7 @@ Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
     if (has_map_) {
         maps_.emplace(theatre);
         Rml::Factory::RegisterElementInstancer("map", &*maps_);
+        Rml::Factory::RegisterElementInstancer("profile", &profiles_);
     }
     Rml::DataModelConstructor model = context_.CreateDataModel(kModel);
     Rml::StructHandle<ScheduledFlight> flight = model.RegisterStruct<ScheduledFlight>();
@@ -86,7 +87,7 @@ Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
             key(pressed.at(0).Get<int>());
         });
     if (has_map_) {
-        planner_.emplace(context_, data, plans, common,
+        planner_.emplace(context_, data, theatre, plans, common,
                          [this](std::string_view name) { choose(name); });
     }
     load();

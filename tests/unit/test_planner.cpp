@@ -337,7 +337,7 @@ VIPER_TEST(
 }
 
 VIPER_TEST("planner: the newest plan is the one that is checked") {
-    app::PlanCheck check{VIPER_DATA_DIR};
+    app::PlanCheck check{VIPER_DATA_DIR, kTheatre};
     CHECK(!check.take());
     for (std::uint64_t i = 1; i <= 20; ++i) {
         check.ask({i, example(), {}});
@@ -516,4 +516,26 @@ VIPER_TEST("planner: a plan is saved under a name, and loaded again as it was") 
         CHECK(desk.find(".top key").size() == 1);
     }
     std::filesystem::remove_all(plans);
+}
+
+VIPER_TEST("planner: the strip shows the ground, and a leg that leads into it is marked") {
+    // Around the small theatre the ground is close to sea level.
+    Desk desk{kUsual, with_route(example())};
+    desk.menu.planner()->wait_for_check();
+    desk.settle();
+    CHECK(desk.find("#strip mark.number.on").size() == 1);
+    CHECK(desk.find("#strip mark.feet").size() >= 3);
+    CHECK(desk.find("#strip mark.miles").size() >= 3);
+    CHECK(desk.find(".alt.bad").empty());
+    CHECK(desk.find(".remarks.bad").empty());
+    for (const std::size_t at : {std::size_t{4}, std::size_t{5}}) {
+        desk.click(desk.middle_of("stpt .alt", at));
+        desk.write("-500");
+        (void)desk.press({kEnter});
+        desk.settle();
+    }
+    desk.menu.planner()->wait_for_check();
+    desk.settle();
+    CHECK(desk.find(".alt.bad").size() == 3);  // to 5, to 6, and from there
+    CHECK(desk.find(".remarks.bad .warning").size() >= 3);
 }

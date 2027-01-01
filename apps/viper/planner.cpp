@@ -133,15 +133,15 @@ int key_of(const Rml::Event& event) {
 }  // namespace
 
 Planner::Planner(Rml::Context& context, const std::filesystem::path& data,
-                 const std::filesystem::path& plans, const fight::Start& common,
-                 std::function<void(std::string_view)> choose)
+                 const std::filesystem::path& theatre, const std::filesystem::path& plans,
+                 const fight::Start& common, std::function<void(std::string_view)> choose)
     : context_(context),
       choose_(std::move(choose)),
       examples_(data / "routes"),
       plans_(plans),
       spawn_(common.spawn),
       editor_(first_plan(common)),
-      check_(data),
+      check_(data, theatre),
       asked_(editor_.revision() - 1),
       can_save_(!plans.empty()) {
     bind();
@@ -165,6 +165,7 @@ void Planner::bind() {
     line.RegisterMember("own_speed", &Line::own_speed);
     line.RegisterMember("own_time", &Line::own_time);
     line.RegisterMember("bad", &Line::bad);
+    line.RegisterMember("low", &Line::low);
     model.RegisterArray<std::vector<Line>>();
     Rml::StructHandle<Remark> remark = model.RegisterStruct<Remark>();
     remark.RegisterMember("warning", &Remark::warning);
@@ -183,6 +184,9 @@ void Planner::bind() {
     model.Bind("selected_number", &selected_number_);
     model.Bind("selected_name", &selected_name_);
     model.Bind("position", &position_);
+    model.Bind("leg", &leg_);
+    model.Bind("highest", &highest_);
+    model.Bind("clearance", &clearance_);
     model.Bind("date", &date_);
     model.Bind("takeoff", &takeoff_);
     model.Bind("wind", &wind_);
@@ -743,6 +747,9 @@ void Planner::update() {
     }
     std::optional<PlanCheck::Answer> answer = check_.take();
     if (answer && answer->number == editor_.revision()) {
+        answered_ = answer->number;
+        ground_ = std::move(answer->ground);
+        legs_ = std::move(answer->legs);
         bad_.clear();
         for (const fm::Needs needs : answer->check.needs) {
             bad_.push_back(needs > fm::Needs::Afterburner);
@@ -792,6 +799,7 @@ void Planner::refresh() {
             l.own_speed = s.speed_kt.has_value();
             l.own_time = s.time_s.has_value();
             l.bad = i - 1 < bad_.size() && bad_[i - 1];
+            l.low = i - 1 < legs_.size() && legs_[i - 1].clearance_ft < 0.0;
             miles += leg.way.distance_nm;
         }
         lines_.push_back(std::move(l));
@@ -801,6 +809,15 @@ void Planner::refresh() {
     selected_number_ = lines_[editor_.selected()].number;
     selected_name_ = s.name;
     position_ = map::position_text({s.lat_deg, s.lon_deg});
+    leg_ = highest_ = clearance_ = "-";
+    if (editor_.selected() > 0) {
+        const std::size_t leg = editor_.selected() - 1;
+        leg_ = std::format("{} to {}", leg + 1, leg + 2);
+        if (answered_ == editor_.revision() && leg < legs_.size()) {
+            highest_ = thousands(std::round(legs_[leg].highest_ft / 10.0) * 10.0) + " FT";
+            clearance_ = thousands(std::floor(legs_[leg].clearance_ft / 10.0) * 10.0) + " FT";
+        }
+    }
     const std::string utc = sim::utc_text(spawn_.epoch_days);
     date_ = date_text(utc);
     takeoff_ = utc.substr(11, 5) + " Z";
@@ -814,6 +831,9 @@ void Planner::refresh() {
     can_undo_ = editor_.can_undo();
     in_the_air_ = in_the_air_at().has_value();
     show_on_map(table);
+    if (answered_ == editor_.revision()) {
+        show_from_the_side(table);  // while one drags, as it was
+    }
     model_.DirtyAllVariables();
 }
 
@@ -830,7 +850,7 @@ void Planner::show_on_map(const mission::Timetable& table) {
             const mission::Way& way = table.legs[i - 1].way;
             w.leg = std::format("{}/{:.0f}", course_text(way.course_deg), way.distance_nm);
             w.leg_miles = way.distance_nm;
-            w.leg_is_bad = lines_[i].bad;
+            w.leg_is_bad = lines_[i].bad || lines_[i].low;
         }
     }
     if (std::exchange(fit_, false)) {
@@ -840,6 +860,27 @@ void Planner::show_on_map(const mission::Timetable& table) {
                         std::max(part.west, all.west), std::min(part.east, all.east)};
     }
     map()->show(std::move(content));
+}
+
+void Planner::show_from_the_side(const mission::Timetable& table) {
+    auto* const strip = dynamic_cast<ui::ProfileElement*>(document_->GetElementById("strip"));
+    if (strip == nullptr) {
+        return;
+    }
+    ui::ProfileContent content;
+    content.ground = ground_;
+    const std::vector<ui::MapWaypoint> signs = waypoints(plan().route);
+    double along = 0.0;
+    for (std::size_t i = 0; i < signs.size(); ++i) {
+        along += i > 0 ? table.legs[i - 1].way.distance_nm : 0.0;
+        content.points.push_back({.along_nm = along,
+                                  .altitude_ft = plan().route[i].altitude_ft,
+                                  .sign = signs[i].sign,
+                                  .label = lines_[i].number,
+                                  .selected = i == editor_.selected(),
+                                  .leg_is_bad = lines_[i].bad || lines_[i].low});
+    }
+    strip->show(std::move(content));
 }
 
 // As long as a round number of miles in the middle of the map.

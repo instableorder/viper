@@ -12,7 +12,9 @@
 #include <viper/fight/flight_world.hpp>
 #include <viper/map/projection.hpp>
 #include <viper/ui/map_element.hpp>
+#include <viper/ui/profile_element.hpp>
 
+#include <RmlUi/Core/ElementInstancer.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -136,7 +138,8 @@ private:
     std::array<Rml::ElementDocument*, 6> documents_{};  // by Screen
     Screen screen_ = Screen::None;
     Screen below_map_ = Screen::None;
-    std::optional<viper::ui::MapInstancer> maps_;  // makes the elements <map>
+    std::optional<viper::ui::MapInstancer> maps_;                       // makes the elements <map>
+    Rml::ElementInstancerGeneric<viper::ui::ProfileElement> profiles_;  // and <profile>
     std::optional<Planner> planner_;
     bool hidden_ = false;
     Choice choice_ = Choice::None;

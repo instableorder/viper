@@ -17,6 +17,7 @@ laid out and styled like web pages. Dear ImGui stays for developer tools
   ground, grid and runways, and with `show()` marks and courses, such as those of a
   flight. With `tell()` someone hears of clicks and of steerpoints that are dragged. A coarser tile fills in for one that is not painted yet. `look="night"` has
   the relief alone. It exists once a `MapInstancer` is registered with RmlUi.
+* `<profile>` (`profile_element.hpp`) draws a route from the side over the ground.
 * Drawing is the renderer's (`engine/render/src/rml_pass.*`), through
   `Renderer::ui_render_interface()`: one `ui` pass on the window, above the
   HUD, below the debug UI, included in screenshots. New textures go up within that
