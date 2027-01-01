@@ -58,7 +58,7 @@ std::optional<Setup> parse_bandit(std::string_view s) {
 }
 
 Fight::Fight(sim::World& world, flight::Flight& flight, const std::filesystem::path& data_dir)
-    : flight_(flight) {
+    : flight_(flight), navigation_(world) {
     const flight::BanditData data = flight::BanditData::load(data_dir / "ai" / "bandit_l1.csv");
     bandits_ = &flight.vehicles().add(
         std::make_unique<flight::BanditType>(world, flight.vehicles(), flight.environment(), data));
@@ -68,7 +68,8 @@ Fight::Fight(sim::World& world, flight::Flight& flight, const std::filesystem::p
 
 Fight::~Fight() = default;
 
-bool Fight::populate(sim::World& world, const std::optional<Setup>& bandit) {
+bool Fight::populate(sim::World& world, const std::optional<Setup>& bandit,
+                     const mission::Route& route, std::optional<int> steerpoint) {
     std::optional<sim::VehicleState> jet;
     for (const sim::VehicleState& v : flight_.vehicles().states(world)) {
         if (v.id == flight_.player()) {
@@ -82,6 +83,8 @@ bool Fight::populate(sim::World& world, const std::optional<Setup>& bandit) {
 
     const sim::Entity radar = radar_->install(world, jet->id);
     world.ecs().get<avionics::RadarState>(radar).mode = avionics::RadarMode::Search;
+    const bool on_the_ground = flight_.view(world).data.weight_on_wheels;
+    avionics::Navigation::load(world, jet->id, route, steerpoint.value_or(on_the_ground ? 2 : 1));
     if (!bandit) {
         return true;
     }
@@ -107,6 +110,14 @@ bool Fight::populate(sim::World& world, const std::optional<Setup>& bandit) {
     spawn.target = jet->id;
     (void)bandits_->spawn(world, spawn);
     return true;
+}
+
+std::optional<avionics::Destination> Fight::destination(const sim::World& world) const {
+    return avionics::Navigation::destination(world, player(world));
+}
+
+mission::Route Fight::route(const sim::World& world) const {
+    return avionics::Navigation::route(world, player(world));
 }
 
 flight::AcmiRadar Fight::acmi_radar(const sim::World& world) const {

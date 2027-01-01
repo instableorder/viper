@@ -1,0 +1,28 @@
+/* Written by tools/ui/make_images.py, with shapes.png. */
+@spritesheet shapes {
+    src: shapes.png;
+    resolution: 2x;
+
+    cut: 0px 0px 68px 208px;
+    tip: 72px 0px 52px 124px;
+    tile: 128px 0px 112px 112px;
+    diamond-edge: 244px 0px 112px 112px;
+    star: 360px 0px 100px 100px;
+    diamond: 464px 0px 80px 80px;
+    pointer: 548px 0px 60px 60px;
+    icon-missions: 0px 212px 56px 56px;
+    icon-map: 60px 212px 56px 56px;
+    icon-controls: 120px 212px 56px 56px;
+    icon-exit: 180px 212px 56px 56px;
+    icon-runway: 240px 212px 56px 56px;
+    icon-air: 300px 212px 56px 56px;
+    icon-intercept: 360px 212px 56px 56px;
+    icon-resume: 420px 212px 56px 56px;
+    icon-again: 480px 212px 56px 56px;
+    icon-end: 540px 212px 56px 56px;
+    icon-back: 0px 272px 56px 56px;
+    stpt-turn: 60px 272px 36px 36px;
+    stpt-initial: 100px 272px 36px 36px;
+    stpt-target: 140px 272px 36px 36px;
+    solid: 184px 276px 8px 8px;
+}

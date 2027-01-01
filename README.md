@@ -104,17 +104,28 @@ that is (`--no-eye-mask` turns this off, to compare). Your head sits at the
 F-16's design eye when the app starts; keypad <kbd>5</kbd> recentres. Without
 a runtime or headset it says so and runs on the flat screen.
 
+Missions: *Plan* in the main menu opens the mission planner. A click on the map adds a steerpoint after the selected one; drag it to
+move it. A click on a leg puts one in between, and dragging a leg bends it. The right button opens a menu for a steerpoint, on the map or
+in the table: type, values, insert, delete. In the table, click a value and type another one: altitude, speed, or a time to be there. Without a speed or a time of its own, a
+leg gets one that fits. Legs the jet cannot fly are red. Take-off time, wind and stores stand above the table; stores are hung
+one by one on the nine stations.
+*Save* keeps a plan in `~/.config/viper/plans` (`%APPDATA%\Viper\plans` on Windows), *Load* also has the last one flown; `--route FILE` takes
+the same files. *Fly* begins on the runway or in the air at the selected steerpoint, and *End flight* leads back to the plan. Keys: arrows select, <kbd>Enter</kbd> types, <kbd>Tab</kbd> goes on, <kbd>Ins</kbd> and <kbd>Del</kbd>, <kbd>Space</kbd> opens the menu, <kbd>Ctrl</kbd>+<kbd>Z</kbd> and <kbd>Ctrl</kbd>+<kbd>Y</kbd>.
+
 Menus: without options, the game begins in the main menu. Options such as `--wind`, `--weather`, `--utc` or `--loadout`
 hold for the flights it offers; `--fly`, `--air`, `--fight`, `--load`, `--record` and `--acmi` fly at once. In flight,
-<kbd>Esc</kbd> pauses: resume, controls, start again, or end the flight and go back to the main menu. The mouse works them, and
-so do the arrows, <kbd>Enter</kbd> and <kbd>Esc</kbd>. In the headset there are no menus yet.
+<kbd>Esc</kbd> pauses: resume, controls, start again, the map, or end the flight and go back to the main menu. The mouse works them, and
+so do the arrows, <kbd>Enter</kbd> and <kbd>Esc</kbd>. The map: drag or arrows to pan, wheel or <kbd>+</kbd> and <kbd>-</kbd> to zoom. In the headset there are no menus yet.
 
 Flying (default keyboard bindings): arrows stick, <kbd>Z</kbd>/<kbd>X</kbd>
 rudder, <kbd>Page Up</kbd>/<kbd>Page Down</kbd> throttle (military at 77 %,
 afterburner above), <kbd>G</kbd> gear, <kbd>B</kbd> speed brake, <kbd>W</kbd>
 wheel brakes, <kbd>N</kbd> nosewheel steering, <kbd>;</kbd> <kbd>.</kbd>
 <kbd>,</kbd> <kbd>/</kbd> <kbd>[</kbd> <kbd>]</kbd> trim, <kbd>P</kbd> pause,
-<kbd>F2</kbd> binding screen. The binding screen shows every connected
+<kbd>F2</kbd> binding screen. With `--route FILE` (as `data/routes/ranges.route`) the HUD steers
+from steerpoint to steerpoint: bank until the small circle sits on the flight path marker,
+and keep it there. <kbd>E</kbd> and <kbd>Q</kbd> go to the next and the previous one, <kbd>D</kbd> shows its
+position, altitude and time on the DED. The binding screen shows every connected
 joystick with live axes and buttons; *assign* binds the next axis moved or
 button pressed, and *Save* writes `~/.config/viper/bindings.txt`
 (`%APPDATA%\Viper\bindings.txt` on Windows), a plain text file described in
@@ -182,7 +193,7 @@ ray and line-of-sight queries. A small Nellis theatre is committed in
 
 | Path | Contents |
 | --- | --- |
-| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), asset (glTF models, KTX2), platform, render, input, audio (mix, DSP, SDL3 device) |
+| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), map (projection and relief), asset (glTF models, KTX2), platform, render, input, audio (mix, DSP, SDL3 device) |
 | `game/` | `world` (the combat world and environment queries), `session` (the loaded world), `sensors` (pure sensor physics: infrared, radar, laser, geometry), `weapons` (the weapon definitions loaded from `data/weapons`), `targets` (the target drone), `flight` (the F-16 world flown with HOTAS or keyboard), `ai` (the AI pilots), `hud` (F-16 HUD symbology as lines), `sound` (the synthesised cockpit sound) and the M2 `testbed` world |
 | `apps/` | `viper` (windowed), `viper_headless`, `viper_input_probe` |
 | `tools/` | Python tools: CI checks, lint, flight-model table transcription, terrain bake |

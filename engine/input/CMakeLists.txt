@@ -4,7 +4,7 @@
 add_library(viper_input STATIC src/bindings.cpp src/mapper.cpp)
 add_library(viper::input ALIAS viper_input)
 target_include_directories(viper_input PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(viper_input PUBLIC viper::sim)
+target_link_libraries(viper_input PUBLIC viper::sim PRIVATE viper::core)
 viper_target(viper_input)
 
 if(VIPER_WITH_WINDOW)

@@ -19,7 +19,9 @@ struct Key {
 
 constexpr SDL_Keycode kEsc = SDLK_ESCAPE;
 constexpr SDL_Keycode kEnter = SDLK_RETURN;
+constexpr SDL_Keycode kUp = SDLK_UP;
 constexpr SDL_Keycode kDown = SDLK_DOWN;
+constexpr SDL_Keycode kLeft = SDLK_LEFT;
 constexpr SDL_Keycode kRight = SDLK_RIGHT;
 
 constexpr Key kKeys[] = {
@@ -27,14 +29,19 @@ constexpr Key kKeys[] = {
     {Screen::Main, kEnter, SDL_KMOD_LALT},
     {Screen::Main, kEnter, SDL_KMOD_LALT},
     {Screen::Main, kEnter},
-    // Controls, back, resume.
+    // Controls, back, the map, back, resume.
     {Screen::None, kEsc},
+    {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
     {Screen::Pause, kEsc},
+    {Screen::Pause, kDown},
+    {Screen::Pause, kEnter},
+    {Screen::Map, kEsc},
     {Screen::Pause, kEsc},
     // End the flight.
     {Screen::None, kEsc},
+    {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
@@ -46,8 +53,10 @@ constexpr Key kKeys[] = {
     {Screen::None, SDLK_F5},
     {Screen::None, kEsc},
     {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
     {Screen::Pause, kEsc},
+    {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
@@ -58,16 +67,38 @@ constexpr Key kKeys[] = {
     {Screen::None, kEsc},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
     {Screen::None, kEsc},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
+    // The planner: two steerpoints, one deleted, the map closer and back, into a field and out
+    // of it. Fly the plan, end it, which leads back to the planner, and leave that.
+    {Screen::Main, kLeft},
+    {Screen::Main, kUp},
+    {Screen::Main, kEnter},
+    {Screen::Planner, SDLK_INSERT},
+    {Screen::Planner, SDLK_INSERT},
+    {Screen::Planner, SDLK_DELETE},
+    {Screen::Planner, SDLK_KP_PLUS},
+    {Screen::Planner, SDLK_KP_MINUS},
+    {Screen::Planner, kEnter},
+    {Screen::Planner, kEsc},
+    {Screen::Planner, kRight},
+    {Screen::Planner, kEnter},
+    {Screen::None, kEsc},
+    {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
+    {Screen::Pause, kEnter},
+    {Screen::Planner, kEsc},
     // Exit.
-    {Screen::Main, kRight},
+    {Screen::Main, kLeft},
     {Screen::Main, kDown},
-    {Screen::Main, kRight},
     {Screen::Main, kEnter},
 };
 

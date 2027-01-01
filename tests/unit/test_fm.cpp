@@ -146,6 +146,23 @@ VIPER_TEST("fm: gain schedules match NASA CR-172354 table 7") {
     }
 }
 
+VIPER_TEST("fm: trimmed flight with stores holds its speed") {
+    Flight f;
+    std::array<fm::Store, fm::kStations> stores{};
+    stores[1] = stores[7] = fm::Store::kKestrel;
+    stores[3] = stores[5] = fm::Store::kTank370;
+    f.jet.set_loadout(stores);
+    CHECK(f.jet.place_in_air(kNellisLat, kNellisLon, 6096.0, 0.0, 500.0 * kKt, f.atm, 0.5));
+    f.sync();
+    f.c.throttle = f.jet.trim_throttle();
+    f.c.gear_down = false;
+    for (int i = 0; i < 20 * 400; ++i) {
+        f.c.pitch = pitch_for_altitude(f.fd, 6096.0);
+        f.step();
+    }
+    CHECK(near(f.fd.tas / kKt, 500.0, 1.5));
+}
+
 VIPER_TEST("fm: trimmed flight holds trim (Mach 1.4)") {
     Flight f;
     const double tas = 1.4 * fm::isa(11000.0, 0.0).sound_speed;

@@ -2,35 +2,29 @@
 <head>
     <title>Paused</title>
     <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="shapes.rcss"/>
     <link type="text/rcss" href="kit.rcss"/>
     <style>
-        body { display: flex; align-items: center; justify-content: center; }
-        .box { width: 430dp; padding: 3dp; background-color: var(--black); }
-        .box console { margin-bottom: 3dp; }
-        .box console.last { margin-bottom: 0; }
-        .now { display: flex; gap: 12dp; }
-        .now .counter { flex: 1; }
-        .box key { margin-top: 8dp; padding: 12dp 10dp 10dp 10dp; font-size: 19dp; }
-        .guard key { margin-top: 0; }
+        .logo .name { font-size: 40dp; letter-spacing: 4dp; }
+        .now { position: absolute; left: 36dp; top: 88dp; display: flex; gap: 30dp; line-height: 24dp; }
+        .now .name { font-weight: 600; font-size: 16dp; letter-spacing: 1.8dp; text-transform: uppercase; color: var(--night-line); }
+        .now .value { margin-left: 8dp; font-family: B612; font-weight: 400; color: var(--paper-high); }
+        @media (max-width: 1599dp) { .now { left: 24dp; gap: 20dp; } }
     </style>
 </head>
 <body data-model="menu" data-event-keydown="key(ev.key_identifier)">
-    <div class="box">
-        <console>
-            <legend><div class="left"/><span>Paused</span><div class="right"/></legend>
-            <div class="now">
-                <div class="counter"><span class="name">Time Z</span><win>{{time}}</win></div>
-                <div class="counter"><span class="name">Flown</span><win>{{flown}}</win></div>
-            </div>
-        </console>
-        <console>
-            <plate autofocus data-event-click="choose('resume')">Resume</plate>
-            <key data-event-click="choose('controls')">Controls</key>
-            <key data-event-click="choose('again')">Start again</key>
-        </console>
-        <console class="last">
-            <div class="guard"><key data-event-click="choose('end')">End flight</key></div>
-        </console>
+    <div class="slab"/>
+    <div class="logo"><div class="name">PAUSED</div></div>
+    <div class="now">
+        <div><span class="name">Time</span><span class="value">{{time}} Z</span></div>
+        <div><span class="name">Flown</span><span class="value">{{flown}}</span></div>
+    </div>
+    <div class="ribbons">
+        <ribbon autofocus data-event-click="choose('resume')"><div class="tile"><div class="icon resume"/></div><div class="label">Resume</div></ribbon>
+        <ribbon data-if="has_map" data-event-click="choose('map')"><div class="tile"><div class="icon map"/></div><div class="label">Map</div></ribbon>
+        <ribbon data-event-click="choose('controls')"><div class="tile"><div class="icon controls"/></div><div class="label">Controls</div></ribbon>
+        <ribbon data-event-click="choose('again')"><div class="tile"><div class="icon again"/></div><div class="label">Start again</div></ribbon>
+        <ribbon class="final" data-event-click="choose('end')"><div class="tile"><div class="icon end"/></div><div class="label">End flight</div></ribbon>
     </div>
 </body>
 </rml>

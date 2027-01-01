@@ -23,6 +23,8 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
     const double qs = qbar * g.wing_area;
     const Vec3 p0 = geo::to_ecef({sim::radians(lat), sim::radians(lon), sim::metres(altitude)});
     const double grav = sim::norm(geo::gravity_ecef(p0));
+    const double stores =
+        qbar * store_drag(data_->stores, stores_, mach).area;  // N, as in forces()
 
     auto coeffs = [&](double alpha, double dh) {
         AeroInput in;
@@ -53,7 +55,8 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
         if (std::isnan(dh)) {
             return std::numeric_limits<double>::quiet_NaN();
         }
-        return qs * coeffs(alpha, dh).cz + m.m * grav * dm::cos((alpha + gamma * kDeg) * kRad);
+        return qs * coeffs(alpha, dh).cz - stores * dm::sin(alpha * kRad) +
+               m.m * grav * dm::cos((alpha + gamma * kDeg) * kRad);
     };
     double lo = -5.0, hi = 25.0;
     double r_lo = z_residual(lo), r_hi = z_residual(hi);
@@ -81,7 +84,8 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
     const double alpha = 0.5 * (lo + hi);
     const double dh = dh_for(alpha);
     const double theta = alpha * kRad + gamma;
-    const double thrust = m.m * grav * dm::sin(theta) - qs * coeffs(alpha, dh).cx;
+    const double thrust =
+        m.m * grav * dm::sin(theta) - qs * coeffs(alpha, dh).cx + stores * dm::cos(alpha * kRad);
 
     // Engine power for that thrust, then the throttle for that power.
     double plo = 0.0, phi = 100.0;
@@ -117,7 +121,10 @@ bool F16::place_in_air(double lat, double lon, double altitude, double heading, 
     s_.omega = to_body(s_.attitude, kEarthOmega);
 
     const AeroCoefficients ac = coeffs(alpha, dh);
-    specific_force_ = Vec3{qs * ac.cx + engine_.thrust(mach, altitude, air), 0.0, qs * ac.cz} / m.m;
+    specific_force_ =
+        Vec3{qs * ac.cx - stores * dm::cos(alpha * kRad) + engine_.thrust(mach, altitude, air), 0.0,
+             qs * ac.cz - stores * dm::sin(alpha * kRad)} /
+        m.m;
     FlcsSensors fs;
     fs.alpha_deg = alpha;
     fs.an_g = -specific_force_.z / kG0;

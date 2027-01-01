@@ -6,6 +6,7 @@
 #include <viper/sim/components.hpp>
 #include <viper/weapons/library.hpp>
 #include <viper/world/components.hpp>
+#include <viper/world/ids.hpp>
 
 #include <algorithm>
 
@@ -19,6 +20,8 @@ using input::OnLoss;
 }  // namespace
 
 const input::ControlSet& control_set() {
+    using world::command::kSteerpoint;
+    namespace steerpoint = world::command::steerpoint;
     static const input::ControlSet set{
         .axes =
             {
@@ -56,6 +59,11 @@ const input::ControlSet& control_set() {
                 {"mark_log", true, "a mark in the log: something looked wrong just now (also F10)"},
                 {"view_centre", true,
                  "centre the view, in the headset where the head is (also keypad 5)"},
+                {"steerpoint_next", false, "steer to the next steerpoint",
+                 input::OwnCommand{kSteerpoint, steerpoint::kNext}},
+                {"steerpoint_previous", false, "steer to the previous steerpoint",
+                 input::OwnCommand{kSteerpoint, steerpoint::kPrevious}},
+                {"ded_steerpoint", true, "the DED's page about the steerpoint on/off"},
             },
     };
     return set;
@@ -92,6 +100,9 @@ button binding_screen keyboard key=F2
 button master_arm_toggle keyboard key=M
 button station_next keyboard key=Tab
 button weapon_release keyboard key=Space
+button steerpoint_next keyboard key=E
+button steerpoint_previous keyboard key=Q
+button ded_steerpoint keyboard key=D
 
 # WinWing Orion 2 with the F-16 grips: stick base (pid 0xbeaa) and throttle
 # base II (pid 0xbe68), numbered as SDL reports them on Linux (measured with
@@ -117,8 +128,9 @@ button gear_down winwing-throttle button=41
 }
 
 std::size_t add_missing_default_bindings(input::Bindings& bindings) {
-    constexpr std::array<std::string_view, 3> kAdded{"master_arm_toggle", "station_next",
-                                                     "weapon_release"};
+    constexpr std::array<std::string_view, 6> kAdded{"master_arm_toggle",   "station_next",
+                                                     "weapon_release",      "steerpoint_next",
+                                                     "steerpoint_previous", "ded_steerpoint"};
     input::Bindings defaults;
     std::vector<input::ParseError> errors;
     (void)input::parse_bindings(default_bindings_text(), defaults, errors);

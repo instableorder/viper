@@ -44,6 +44,10 @@ struct Start {
     // 150 m behind, the first beside the player. Only with a start in the air: on the runway
     // there are none, until they can take off.
     int wingmen = 0;
+    mission::Route route;  // loaded into the jet; may be empty
+    // The steerpoint one is guided to at first, from 1. Nullopt: the first one, or on the ground,
+    // where one stands at that already, the second.
+    std::optional<int> steerpoint;
 };
 inline constexpr int kMostWingmen = 3;
 

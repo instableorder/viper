@@ -2,14 +2,23 @@
 <head>
     <title>A flight begins</title>
     <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="shapes.rcss"/>
     <link type="text/rcss" href="kit.rcss"/>
     <style>
         /* Nothing of the world shows until it is there. */
-        body { display: flex; align-items: center; justify-content: center; background-color: var(--black); }
-        console { width: 200dp; }
+        body { background-color: var(--night); color: var(--night-text); text-align: center; }
+        .middle { position: absolute; left: 0; right: 0; top: 36%; }
+        .star { width: 100dp; height: 100dp; margin: 0 auto 22dp auto; image-color: var(--night-line); }
+        .about { font-size: 20dp; }
+        .waits { margin-top: 34dp; font-weight: 600; font-size: 16dp; letter-spacing: 3dp; text-transform: uppercase; color: var(--night-line); }
     </style>
 </head>
-<body>
-    <console><div class="counter"><span class="name">Flight</span><win>STBY</win></div></console>
+<body data-model="menu">
+    <div class="middle">
+        <div class="star"/>
+        <h1 data-if="loading != ''">{{loading}}</h1>
+        <div class="about" data-if="loading != ''">{{loading_about}}</div>
+        <div class="waits">Loading the terrain</div>
+    </div>
 </body>
 </rml>

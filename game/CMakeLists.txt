@@ -1,5 +1,6 @@
 add_subdirectory(testbed)
 add_subdirectory(world)
+add_subdirectory(mission)
 add_subdirectory(sensors)
 add_subdirectory(weapons)
 add_subdirectory(targets)

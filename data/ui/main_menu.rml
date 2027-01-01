@@ -2,64 +2,73 @@
 <head>
     <title>Main menu</title>
     <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="shapes.rcss"/>
     <link type="text/rcss" href="kit.rcss"/>
     <style>
-        /* The world above, the instrument panel below. */
-        .dash {
-            position: absolute;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            height: 344dp;
-            padding: 4dp 3dp 3dp 3dp;
-            background-color: var(--black);
-            display: flex;
-            gap: 3dp;
+        .middle { position: absolute; left: 424dp; top: 34dp; bottom: 38dp; width: 572dp; display: flex; flex-direction: column; }
+        .list { flex: 1; padding: 8dp 12dp 0 0; overflow: hidden auto; }
+
+        /* Not wider than there is ground to show. */
+        .window { position: absolute; left: 1056dp; right: 44dp; top: 64dp; bottom: 64dp; max-width: 1000dp; }
+        .head { padding: 30dp 40dp 14dp 40dp; }
+        h1 { margin: 10dp 0 12dp 0; }
+        .view { flex: 1; }
+        .below { display: flex; align-items: center; gap: 30dp; padding: 32dp 24dp 32dp 40dp; }
+        .brief { flex: 1; font-size: 18dp; line-height: 25dp; }
+        .problem { color: var(--go); }
+
+        @media (max-width: 1599dp) {
+            .middle { left: 324dp; bottom: 20dp; width: 420dp; }
+            .window { left: 772dp; right: 20dp; top: 34dp; bottom: 34dp; }
+            .head { padding: 18dp 20dp 8dp 20dp; }
+            h1 { margin: 6dp 0; }
+            .below { flex-direction: column; align-items: stretch; gap: 14dp; padding: 14dp 20dp 20dp 20dp; }
+            .brief { flex: none; }
         }
-        .dash console { display: flex; flex-direction: column; }
-        .fill { flex: 1; }
 
-        .viper { width: 400dp; }
-        .viper .name { margin-top: 14dp; font-family: Routed Gothic Wide; font-size: 74dp; line-height: 1; }
-        .viper .jet { font-size: 18dp; line-height: 1.45; }
-
-        .schedule { flex: 1; }
-        .schedule .table { flex: 1; }
-        .schedule row { padding: 8dp 14dp; }
-        .schedule .columns { padding: 0 16dp 5dp 16dp; }
-        .time { width: 84dp; }
-        .callsign { width: 140dp; }
-        .mission { flex: 1; }
-        .start { width: 200dp; }
-        .stores { width: 150dp; text-align: right; }
-
-        .flight { width: 430dp; }
-        .flight plate { padding: 20dp 0 17dp 0; font-size: 40dp; }
-        .flight key { padding: 12dp 10dp 10dp 10dp; font-size: 19dp; }
-        .problem { margin-top: 10dp; color: var(--amber); }
+        /* The arrows stay inside of what scrolls, unless told where to go. */
+        row { nav-left: #controls; nav-right: #fly; }
+        ribbon, entry { nav-right: #selected; }
+        go { nav-left: #selected; }
     </style>
 </head>
 <body data-model="menu" data-event-keydown="key(ev.key_identifier)">
-    <div class="dash">
-        <console class="viper">
-            <div class="name">VIPER</div>
-            <div class="fill"/>
-            <div class="jet"><p>F-16C BLOCK 50</p><p>NELLIS AFB, NEVADA</p></div>
-        </console>
-        <console class="schedule">
-            <legend><div class="left"/><span>Flying schedule</span><div class="right"/></legend>
-            <div class="columns"><span class="time">Time Z</span><span class="callsign">Callsign</span><span class="mission">Mission</span><span class="start">Start</span><span class="stores">Stores</span></div>
-            <div class="table">
-                <row data-for="flight : schedule" data-class-selected="it_index == selected" data-event-focus="select(it_index)" data-event-dblclick="choose('fly')"><span class="time">{{flight.time}}</span><span class="callsign">{{flight.callsign}}</span><span class="mission">{{flight.mission}}</span><span class="start">{{flight.start}}</span><span class="stores">{{flight.stores}}</span></row>
+    <div class="desk"/>
+    <div class="slab"/>
+    <div class="logo"><div class="star"/><div class="name">VIPER</div></div>
+    <div class="ribbons">
+        <ribbon class="here"><div class="tile"><div class="icon air"/></div><div class="label">Fly</div></ribbon>
+        <ribbon data-if="has_map" data-event-click="choose('plan')"><div class="tile"><div class="icon map"/></div><div class="label">Plan</div></ribbon>
+        <ribbon id="controls" data-event-click="choose('controls')"><div class="tile"><div class="icon controls"/></div><div class="label">Controls</div></ribbon>
+    </div>
+    <div class="foot"><entry data-event-click="choose('exit')"><div class="box"><div class="icon exit"/></div><span>Exit to desktop</span></entry></div>
+
+    <div class="middle">
+        <div class="tab"><div class="on"><div class="icon missions"/><span>Missions</span><span class="count">{{schedule.size}}</span></div></div>
+        <div class="list">
+            <h2><span>Quick start</span><div class="rule"/></h2>
+            <row data-for="flight : schedule" data-class-selected="it_index == selected" data-attr-id="it_index == selected ? 'selected' : ''" data-event-focus="select(it_index)" data-event-dblclick="choose('fly')"><div class="sign"><div class="in"><div data-attr-class="'icon ' + flight.icon"/></div></div><div class="who">{{flight.callsign}}</div><div class="what">{{flight.mission}} · {{flight.place}}, {{flight.detail}}</div><div class="when">{{flight.time}} Z</div><div class="with">{{flight.stores}}</div></row>
+        </div>
+    </div>
+
+    <div class="window">
+        <div class="corner nw"/><div class="corner ne"/><div class="corner sw"/><div class="corner se"/>
+        <div class="head">
+            <div class="pill">Quick start</div>
+            <h1>{{schedule[selected].callsign}}</h1>
+            <div class="facts">
+                <fact><span class="name">Task</span><span class="value">{{schedule[selected].mission}}</span></fact>
+                <fact><span class="name">Time</span><span class="value">{{schedule[selected].time}} Z</span></fact>
+                <fact><span class="name">Stores</span><span class="value">{{schedule[selected].stores}}</span></fact>
+                <fact class="minor"><span class="name">Wind</span><span class="value">{{schedule[selected].wind}}</span></fact>
             </div>
-        </console>
-        <console class="flight">
-            <legend><div class="left"/><span>Selected flight</span><div class="right"/></legend>
-            <plate data-event-click="choose('fly')">Fly</plate>
-            <p class="problem" data-if="problem != ''">No start: {{problem}}</p>
-            <div class="fill"/>
-            <div class="keys"><key data-event-click="choose('controls')">Controls</key><key data-event-click="choose('exit')">Exit</key></div>
-        </console>
+        </div>
+        <div class="view"><map id="mission-map" class="still" look="night"></map></div>
+        <div class="below">
+            <div class="brief" data-if="problem == ''">{{schedule[selected].brief}}</div>
+            <div class="brief problem" data-if="problem != ''">No start: {{problem}}</div>
+            <go id="fly" data-event-click="choose('fly')"><div class="word">Fly</div><div class="from">{{schedule[selected].place}}<br/>{{schedule[selected].detail}}</div></go>
+        </div>
     </div>
 </body>
 </rml>

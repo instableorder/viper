@@ -28,12 +28,16 @@ inline constexpr std::size_t kStoreKinds = static_cast<std::size_t>(Store::kCoun
 // "none", "kestrel", "merlin" or "tank370": its name in the data.
 [[nodiscard]] std::string_view store_name(Store store) noexcept;
 
-// A loadout written as nine names for stations 1 to 9, separated by commas:
-// "-" or "none", "kestrel", "merlin", "tank370". Missiles go on the six outer
-// stations and the 370 gallon tank on the inboard wing stations 4 and 6, as
-// in the certified loadings of NASA CR-172354 table 11 and NASA TM 4646;
-// anything else is refused (no value).
+// Whether this can hang on a station, counted from 0. Missiles go on the six outer stations
+// and the 370 gallon tank on the inboard wing stations 4 and 6, as in the certified loadings of
+// NASA CR-172354 table 11 and NASA TM 4646. Every station can be empty.
+[[nodiscard]] bool can_carry(std::size_t station, Store store) noexcept;
+
+// A loadout written as nine names for stations 1 to 9, separated by commas: "-" or "none",
+// "kestrel", "merlin", "tank370". No value if a station cannot carry what it has.
 [[nodiscard]] std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text);
+// parse_loadout(format_loadout(l)) gives l, if it is one that can be.
+[[nodiscard]] std::string format_loadout(const std::array<Store, kStations>& loadout);
 
 // One kind of store (data/fm/stores/<name>.csv).
 struct StoreData {

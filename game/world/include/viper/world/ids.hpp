@@ -39,8 +39,9 @@ inline constexpr sim::ComponentId kMunitionDebug = 38;
 inline constexpr sim::ComponentId kDrone = 40;
 // sites 44-47
 inline constexpr sim::ComponentId kSite = 44;
-// avionics 48-51 (the radar; the track table is the engine's, id 1)
+// avionics 48-51 (the track table is the engine's, id 1)
 inline constexpr sim::ComponentId kRadarState = 48;
+inline constexpr sim::ComponentId kNavigation = 49;
 // ai 52-55 (the L1 bandit, flight/bandit.hpp; the pilots, ai/pilot.hpp)
 inline constexpr sim::ComponentId kBandit = 52;
 inline constexpr sim::ComponentId kBanditAi = 53;
@@ -49,9 +50,17 @@ inline constexpr sim::ComponentId kPilot = 54;
 
 // Game command types are kFirstGameCommand plus an offset. Flight owns
 // +16 to +31 (+16 axis, +17 action, +18 master arm, +19 select station,
-// +20 release, +21 dispense); the world module takes +32 to +39.
+// +20 release, +21 dispense); the world module takes +32 to +39, avionics +64 to
+// +71 (+64 radar, avionics/radar.hpp).
 namespace command {
 inline constexpr sim::CommandType kSetEpoch = sim::kFirstGameCommand + 32;  // value = epoch_days
+// The steerpoint the jet guides to: target one of steerpoint::k*.
+inline constexpr sim::CommandType kSteerpoint = sim::kFirstGameCommand + 65;
+namespace steerpoint {
+inline constexpr std::uint32_t kNext = 0;      // after the last one the first
+inline constexpr std::uint32_t kPrevious = 1;  // before the first one the last
+inline constexpr std::uint32_t kNumber = 2;    // the one of this number: value, from 1
+}  // namespace steerpoint
 }  // namespace command
 
 // Entity kinds (sim::EntityPose::kind); munitions are 100 plus their type.

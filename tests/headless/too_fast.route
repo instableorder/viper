@@ -1,0 +1,16 @@
+# Viper route, format 1
+# data/routes/ranges.route with a time over the target that cannot be met.
+steerpoint 36.2274 -115.046 alt=1870 name=NELLIS
+steerpoint 36.5 -114.9 alt=12000 speed=350 name=DEPART
+steerpoint 36.86 -114.83 alt=20000 name=JOIN
+steerpoint 37.2 -114.98 alt=24000 name=NORTH
+steerpoint 37.36 -115.36 alt=24000 name=CROSS
+steerpoint 37.28 -115.83 alt=24000 name=PUSH
+steerpoint 37.37 -116.28 alt=20000 name=INGRESS
+steerpoint 37.22 -116.7 alt=16000 kind=initial name=IP
+steerpoint 36.97 -116.6 alt=14000 time=18:41:00 kind=target name=TARGET
+steerpoint 36.8 -116.93 alt=18000 speed=540 name=EGRESS
+steerpoint 36.53 -116.62 alt=22000 name=SOUTH
+steerpoint 36.47 -116.05 alt=20000 name=RETURN
+steerpoint 36.1 -115.19 alt=5000 speed=300 name=FINAL
+steerpoint 36.2267 -115.0468 alt=1870 speed=160 name=NELLIS

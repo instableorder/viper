@@ -1,0 +1,25 @@
+<rml>
+<head>
+    <title>Map</title>
+    <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="shapes.rcss"/>
+    <link type="text/rcss" href="kit.rcss"/>
+    <style>
+        body { background-color: var(--night); }
+        .card { position: absolute; left: 20dp; bottom: 20dp; width: 400dp; }
+        .fields { display: flex; gap: 12dp; margin-bottom: 14dp; }
+        .where { flex: 1; }
+        .elevation { width: 100dp; }
+    </style>
+</head>
+<body data-model="menu" data-event-keydown="key(ev.key_identifier)">
+    <map id="map" autofocus></map>
+    <div class="card">
+        <div class="fields">
+            <field class="where"><div class="name">Position</div><div class="value">{{position}}</div></field>
+            <field class="elevation"><div class="name">Elev ft</div><div class="value">{{elevation}}</div></field>
+        </div>
+        <key data-event-click="choose('back')">Back</key>
+    </div>
+</body>
+</rml>

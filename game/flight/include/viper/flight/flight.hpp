@@ -89,6 +89,8 @@ inline constexpr std::size_t kCount = 20;  // of the slots in PilotControls::hel
 // Local too. Past kCount: the jet neither sees nor saves them.
 inline constexpr std::size_t kMarkLog = 20;
 inline constexpr std::size_t kViewCentre = 21;
+// 22 and 23: the next and the previous steerpoint, with a command of their own.
+inline constexpr std::size_t kDedSteerpoint = 24;  // local
 }  // namespace action
 
 [[nodiscard]] const input::ControlSet& control_set();
@@ -98,13 +100,13 @@ inline constexpr std::size_t kViewCentre = 21;
 // default_bindings_text()).
 [[nodiscard]] std::string_view default_bindings_text();
 
-// A pilot's bindings file written before the stores (W06) has no key for
-// master arm, station and release, and the app only uses the defaults when
-// there is no file. This adds the defaults of those three actions to
+// A pilot's bindings file has no key for the actions that came after it was
+// written (the stores of W06, the steerpoints), and the app only uses the
+// defaults when there is no file. This adds the defaults of those actions to
 // `bindings` when it has none for the action, unless a key of the default is
 // already bound to something else (then that action stays unbound; the
 // binding screen assigns it). Returns how many bindings it added. Actions
-// added to the control set later are listed here, never removed.
+// added to the control set later are listed there, never removed.
 std::size_t add_missing_default_bindings(input::Bindings& bindings);
 
 // --- commands ----------------------------------------------------------------

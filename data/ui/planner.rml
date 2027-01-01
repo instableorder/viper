@@ -1,0 +1,186 @@
+<rml>
+<head>
+    <title>Mission planner</title>
+    <link type="text/rcss" href="theme.rcss"/>
+    <link type="text/rcss" href="shapes.rcss"/>
+    <link type="text/rcss" href="kit.rcss"/>
+    <style>
+        body { background-color: var(--night); color: var(--night-text); }
+        stpt, input { display: block; }
+
+        #dock { position: absolute; left: 0; top: 0; bottom: 0; width: 500dp; box-sizing: border-box; padding: 14dp 20dp 20dp 20dp; display: flex; flex-direction: column; border-right: 1dp var(--night-soft); }
+        .top { display: flex; align-items: center; gap: 10dp; height: 44dp; }
+        .title { flex: 1; height: 30dp; line-height: 30dp; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: Montserrat; font-weight: 700; font-size: 24dp; color: var(--paper-high); }
+
+        .name { font-weight: 600; font-size: 16dp; line-height: 20dp; letter-spacing: 1.2dp; text-transform: uppercase; white-space: nowrap; color: var(--night-line); }
+        .value { font-family: B612; font-weight: 400; font-size: 16dp; line-height: 22dp; white-space: nowrap; color: var(--paper-high); }
+        .band { display: flex; margin-top: 8dp; border-top: 1dp var(--night-soft); }
+        .band .f { flex: 1 1 auto; padding: 7dp 12dp 6dp 12dp; border-left: 1dp var(--night-soft); }
+        .band .f:first-child { padding-left: 0; border-left-width: 0; }
+
+        .edit { tab-index: auto; nav: auto; cursor: pointer; }
+        .edit .value { text-decoration: underline; }
+        .edit:hover, .edit:focus-visible { background-color: var(--ink); }
+        .band .f.last { flex: 1 1 0; min-width: 0; }
+        #stores { overflow: hidden; text-overflow: ellipsis; font-family: Barlow; font-weight: 600; font-size: 17dp; letter-spacing: 0.4dp; }
+
+        #choices { position: absolute; left: 20dp; right: 20dp; top: 122dp; max-height: 420dp; overflow: hidden auto; padding: 8dp; background-color: var(--night); border: 1.5dp var(--night-line); }
+        #choices key { margin-bottom: 4dp; text-align: left; text-transform: none; nav: vertical; }
+
+        /* The stores: a line for each kind, a column for each station. */
+        #loadout { position: absolute; left: 20dp; right: 20dp; top: 122dp; padding: 10dp 12dp 12dp 12dp; background-color: var(--night); border: 1.5dp var(--night-line); }
+        #loadout .row { display: flex; align-items: center; height: 38dp; }
+        #loadout .store { width: 108dp; white-space: nowrap; font-weight: 600; font-size: 17dp; color: var(--paper-high); }
+        #loadout .n { flex: 1; text-align: center; font-family: B612; font-size: 16dp; color: var(--night-line); }
+        #loadout .wings { height: 24dp; }
+        #loadout .wings .fill { flex: 1; }
+        #loadout .note { margin-top: 8dp; line-height: 21dp; }
+        .slot { flex: 1; height: 30dp; margin: 0 2dp; box-sizing: border-box; border: 1dp #00000000; }
+        .slot .mark { width: 4dp; height: 4dp; margin: 12dp auto 0 auto; background-color: var(--night-soft); }
+        .slot.possible { border-color: var(--night-soft); tab-index: auto; nav: auto; cursor: pointer; }
+        .slot.possible .mark { display: none; }
+        .slot.on { background-color: var(--go); border-color: var(--go); }
+        .slot.on .mark { display: block; width: 12dp; height: 12dp; margin-top: 8dp; background-color: var(--night); }
+        .slot.possible:hover, .slot.possible:focus-visible { border-color: var(--bright); }
+
+        /* The menu of the right button. Out of sight until it has its place. */
+        #actions { position: absolute; left: 0; top: 0; visibility: hidden; padding: 6dp 0; background-color: var(--night); border: 1.5dp var(--night-line); }
+        #actions.placed { visibility: visible; }
+        item { display: block; tab-index: auto; nav: vertical; cursor: pointer; }
+        item .apart { height: 1.5dp; margin: 5dp 0; background-color: var(--night-soft); }
+        item .in { display: flex; align-items: center; height: 30dp; padding: 0 22dp 0 12dp; }
+        item .sign { width: 18dp; height: 18dp; margin-right: 10dp; image-color: var(--night-text); }
+        item .text { white-space: nowrap; font-weight: 600; font-size: 17dp; color: var(--paper-high); }
+        item .in.on .text { color: var(--go); }
+        item .in.on .sign { image-color: var(--go); }
+        item:hover .in, item:focus-visible .in { background-color: var(--ink); }
+
+        /* The table: every steerpoint a line. What one has set is outlined. */
+        #lines { flex: 0 1 auto; min-height: 90dp; margin: 0 -20dp; overflow: hidden auto; }
+        .line { display: flex; align-items: center; height: 30dp; box-sizing: border-box; padding: 0 20dp; border-bottom: 1dp #8f9bff24; font-family: B612; font-weight: 400; font-size: 16dp; line-height: 21dp; color: var(--paper-high); }
+        .line div { text-align: right; white-space: nowrap; }
+        .line .sign { width: 18dp; height: 18dp; image-color: var(--paper-high); }
+        .sign.turn { decorator: image(stpt-turn); }
+        .sign.initial { decorator: image(stpt-initial); }
+        .sign.target { decorator: image(stpt-target); }
+        .line .number { width: 26dp; }
+        .line .who { flex: 1; height: 23dp; padding-left: 14dp; overflow: hidden; text-align: left; font-family: Barlow; font-weight: 600; font-size: 17dp; letter-spacing: 0.6dp; }
+        .line .alt { width: 60dp; margin-right: 8dp; }
+        .line .speed { width: 50dp; }
+        .line .course { width: 48dp; }
+        .line .miles { width: 48dp; margin-right: 8dp; }
+        .line .time { width: 80dp; margin-right: -5dp; }
+        .line .speed, .line .time { box-sizing: border-box; height: 23dp; padding-right: 5dp; border: 1dp #00000000; }
+        .line .own { border-color: var(--night-line); }
+        .head { height: 34dp; margin: 12dp -20dp 0 -20dp; border-bottom: 1dp var(--night-soft); }
+        .head div, .head .who { font-family: Barlow; font-weight: 600; font-size: 16dp; letter-spacing: 1.2dp; color: var(--night-line); }
+        stpt { tab-index: auto; nav: vertical; nav-right: #fly; }
+        stpt .alt, stpt .speed, stpt .time, stpt .who { cursor: text; }
+        stpt .sign, stpt { cursor: pointer; }
+        stpt:hover { background-color: #2b2e8366; }
+        stpt.on { padding-left: 16dp; border-left: 4dp var(--go); background-color: var(--ink); }
+        stpt.on .sign { image-color: var(--go); }
+        stpt .speed.bad, stpt .alt.bad { color: var(--bad); }
+        .sum { flex: none; height: 36dp; margin: 0 -20dp; border-bottom-width: 0; border-top: 1dp var(--night-soft); font-weight: 700; }
+        #lines slidertrack { background-color: var(--night-soft); }
+        #lines sliderbar { background-color: var(--night-line); }
+
+        /* Lies over the value that one types. */
+        #field { position: absolute; display: none; box-sizing: border-box; padding: 0 5dp; border: 1.5dp var(--go); background-color: var(--night); font-family: B612; font-weight: 400; font-size: 16dp; line-height: 24dp; text-align: right; color: var(--paper-high); }
+        #field.left { text-align: left; }
+        #field.wrong { border-color: var(--bad); color: var(--bad); }
+        #field selection { background-color: var(--ink); color: var(--paper-high); }
+
+        .rest { flex: 1; }
+        .remarks { flex: none; max-height: 150dp; margin-top: 6dp; padding: 8dp 12dp; overflow: hidden auto; border: 1.5dp var(--night-soft); line-height: 22dp; color: var(--paper-high); }
+        .remarks.bad { border-color: var(--bad); }
+        .remarks .warning { color: var(--bad); }
+        .message { margin-top: 6dp; line-height: 22dp; color: var(--go); }
+
+        .keys { display: flex; gap: 8dp; margin-top: 12dp; }
+        .keys key { flex: 1; }
+        .start { display: flex; align-items: center; gap: 8dp; margin-top: 8dp; }
+        .start .name { width: 64dp; }
+        .start key { flex: 1; }
+        #fly { margin-top: 12dp; padding: 0; background-color: var(--go); border-width: 0; font-weight: 800; font-size: 24dp; line-height: 54dp; letter-spacing: 4dp; color: var(--night); nav-left: #selected; }
+        #fly:hover, #fly:focus-visible { background-color: var(--go-bright); }
+
+        #strip { position: absolute; left: 500dp; right: 0; bottom: 0; height: 180dp; }
+        #view { position: absolute; left: 500dp; right: 0; top: 0; bottom: 216dp; overflow: hidden; clip: always; }
+        .status { position: absolute; left: 500dp; right: 0; bottom: 180dp; height: 36dp; box-sizing: border-box; display: flex; align-items: center; gap: 28dp; padding: 0 20dp; overflow: hidden; border-top: 1dp var(--night-soft); border-bottom: 1dp var(--night-soft); }
+        .status .pair { display: flex; gap: 10dp; }
+        .status .fill { flex: 1; }
+        #scale { height: 7dp; border-left: 1.5dp var(--paper-high); border-right: 1.5dp var(--paper-high); border-bottom: 1.5dp var(--paper-high); }
+
+        @media (max-width: 1599dp) {
+            .head { margin-top: 4dp; }
+            .status .pair.minor, .band.minor { display: none; }
+            #strip { height: 130dp; }
+            #view { bottom: 166dp; }
+            .status { bottom: 130dp; }
+        }
+    </style>
+</head>
+<body data-model="planner" data-event-keydown="key(ev.key_identifier, ev.ctrl_key)">
+    <div id="view"><map id="map"></map></div>
+    <div class="status">
+        <div class="pair"><div class="name">Cursor</div><div class="value">{{cursor}}</div></div>
+        <div class="pair"><div class="name">Elev ft</div><div class="value">{{cursor_elevation}}</div></div>
+        <div class="pair minor"><div class="name">From {{selected_number}}</div><div class="value">{{cursor_from}}</div></div>
+        <div class="fill"/>
+        <div class="value">0</div><div id="scale"/><div class="value">{{scale_miles}} NM</div>
+    </div>
+
+    <profile id="strip"></profile>
+
+    <div id="dock">
+        <div class="top"><div id="plan" class="title left">{{title}}</div><key class="quiet" data-if="can_save" data-event-click="choose_plan()">Load</key><key class="quiet" data-if="can_save" data-event-click="edit_flight('plan')">Save</key><key class="quiet" data-event-click="choose('back')">Menu</key></div>
+        <div class="band">
+            <div class="f"><div class="name">Date</div><div class="value">{{date}}</div></div>
+            <div class="f edit" data-event-click="edit_flight('takeoff')"><div class="name">Take-off</div><div id="takeoff" class="value left">{{takeoff}}</div></div>
+            <div class="f edit" data-event-click="edit_flight('wind')"><div class="name">Wind</div><div id="wind" class="value left">{{wind}}</div></div>
+            <div class="f edit last" data-event-click="choose_stores()"><div class="name">Stores</div><div id="stores" class="value">{{stores}}</div></div>
+        </div>
+        <div class="line head"><div class="sign"/><div class="number">#</div><div class="who">STPT</div><div class="alt">ALT FT</div><div class="speed">KT</div><div class="course">HDG</div><div class="miles">NM</div><div class="time">TOS Z</div></div>
+        <div id="lines">
+            <stpt class="line" data-for="line : lines" data-class-on="it_index == selected" data-attr-id="it_index == selected ? 'selected' : ''" data-event-focus="select(it_index)"><div data-attr-class="'sign ' + line.kind" data-event-click="next_kind(it_index)"/><div class="number">{{line.number}}</div><div class="who left" data-event-click="edit(it_index, 'name')">{{line.name}}</div><div class="alt" data-class-bad="line.low" data-event-click="edit(it_index, 'alt')">{{line.altitude}}</div><div class="speed" data-class-bad="line.bad" data-class-own="line.own_speed" data-event-click="edit(it_index, 'speed')">{{line.speed}}</div><div class="course">{{line.course}}</div><div class="miles">{{line.miles}}</div><div class="time" data-class-own="line.own_time" data-event-click="edit(it_index, 'time')">{{line.time}}</div></stpt>
+        </div>
+        <div class="line sum"><div class="sign"/><div class="number"/><div class="who">Total</div><div class="miles">{{total_miles}}</div><div class="time">{{total_time}}</div></div>
+        <div class="remarks" data-if="remarks.size > 0" data-class-bad="has_warning"><p data-for="remark : remarks"><span data-class-warning="remark.warning">{{remark.text}}</span></p></div>
+        <div class="message" data-if="message != ''">{{message}}</div>
+        <div class="rest"/>
+        <div class="band">
+            <div class="f"><div class="name">Steerpoint</div><div class="value">{{selected_number}} {{selected_name}}</div></div>
+            <div class="f"><div class="name">Position</div><div class="value">{{position}}</div></div>
+        </div>
+        <div class="band minor">
+            <div class="f"><div class="name">Leg</div><div class="value">{{leg}}</div></div>
+            <div class="f"><div class="name">Highest ground</div><div class="value">{{highest}}</div></div>
+            <div class="f"><div class="name">Least clearance</div><div class="value">{{clearance}}</div></div>
+        </div>
+        <div class="keys">
+            <key class="quiet" data-event-click="insert()">Insert</key>
+            <key class="quiet" data-class-off="selected == 0" data-event-click="remove()">Delete</key>
+            <key class="quiet" data-event-click="land()">Land</key>
+            <key class="quiet" data-class-off="!can_undo" data-event-click="undo()">Undo</key>
+        </div>
+        <div class="start">
+            <div class="name">Start</div>
+            <key class="quiet" data-class-on="!in_the_air" data-event-click="start_in_the_air(false)">Runway</key>
+            <key class="quiet" data-class-on="in_the_air" data-class-off="selected == 0" data-event-click="start_in_the_air(true)">In the air at {{selected_number}}</key>
+        </div>
+        <key id="fly" data-event-click="choose('fly-plan')">Fly</key>
+        <div id="loadout" data-if="choosing_stores">
+            <div class="row"><div class="store"/><div class="n">1</div><div class="n">2</div><div class="n">3</div><div class="n">4</div><div class="n">5</div><div class="n">6</div><div class="n">7</div><div class="n">8</div><div class="n">9</div></div>
+            <div class="row" data-for="store, r : store_rows"><div class="store">{{store.name}}</div><div class="slot" data-for="slot, k : store.slots" data-class-possible="slot.possible" data-class-on="slot.on" data-event-click="hang(r, k)"><div class="mark"/></div></div>
+            <div class="row wings"><div class="store"/><div class="name">Left wing</div><div class="fill"/><div class="name">Right wing</div></div>
+            <p class="note">A click hangs one store on a station, or takes it off. Merlin does not launch yet.</p>
+            <div class="keys"><key class="quiet" data-event-click="no_stores()">All off</key><key class="quiet" data-event-click="stores_done()">Done</key></div>
+        </div>
+        <div id="choices" data-if="choices.size > 0"><key class="quiet" data-for="choice : choices" data-class-on="it_index == chosen" data-event-click="pick(it_index)">{{choice}}</key></div>
+        <input id="field" type="text"/>
+    </div>
+
+    <div id="actions" data-if="actions.size > 0"><item data-for="action : actions" data-event-click="act(it_index)"><div class="apart" data-if="action.apart"/><div class="in" data-class-on="action.on"><div data-attr-class="'sign ' + action.sign"/><div class="text">{{action.text}}</div></div></item></div>
+</body>
+</rml>

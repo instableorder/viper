@@ -5,6 +5,7 @@
 #include "test_harness.hpp"
 
 #include <viper/ai/pilot.hpp>
+#include <viper/avionics/navigation.hpp>
 #include <viper/avionics/radar.hpp>
 #include <viper/fight/fight.hpp>
 #include <viper/fight/flight_world.hpp>
@@ -289,6 +290,64 @@ VIPER_TEST("flight world: no wingmen on the runway, and none left from the last 
     CHECK(fresh.load(state_of(air)));
     fresh.fly(5);
     CHECK(game.world.state_hash() == fresh.world.state_hash());
+}
+
+VIPER_TEST("flight world: a start brings its route, and the steerpoint goes round by command") {
+    namespace steerpoint = viper::world::command::steerpoint;
+    fi::Start start = on_the_runway();
+    for (int i = 0; i < 3; ++i) {
+        viper::mission::Steerpoint s;
+        s.lat_deg = 36.5 + i;
+        s.lon_deg = -115.0;
+        s.altitude_ft = 1000.0 * i;
+        start.route.push_back(s);
+    }
+    start.route[2].time_s = 67'800;
+    start.route[2].kind = viper::mission::Steerpoint::Kind::Target;
+
+    const ScratchDir scratch;
+    Game game;
+    Flights flights{game.world, game.flying, {scratch.path / "f.vrec", {}}};
+    CHECK(flights.begin(state_of(start)).ok);
+    const auto number = [&] {
+        const auto to = game.flying.fight.destination(game.world);
+        return to ? to->number : 0;
+    };
+    const auto after = [&](std::uint32_t target, double value) {
+        CHECK(game.world.submit(
+            {game.world.tick(), viper::world::command::kSteerpoint, target, value}));
+        game.world.step();
+        return number();
+    };
+    CHECK(number() == 2);  // one stands at the first
+    CHECK(after(steerpoint::kNext, 1.0) == 3);
+    const auto target = game.flying.fight.destination(game.world);
+    CHECK(target && target->steerpoint == start.route[2]);
+    CHECK(game.flying.fight.route(game.world) == start.route);
+    CHECK(after(steerpoint::kNext, 1.0) == 1);
+    CHECK(after(steerpoint::kPrevious, 1.0) == 3);
+    CHECK(after(steerpoint::kNumber, 2.0) == 2);
+    CHECK(after(steerpoint::kNumber, 4.0) == 2);
+    CHECK(after(steerpoint::kNumber, 0.0) == 2);
+    CHECK(after(steerpoint::kNext, 1.0) == 3);
+    game.fly(1);
+    flights.end();
+
+    sim::Recording recording;
+    std::string error;
+    CHECK(sim::load_recording_file(scratch.path / "f.vrec", recording, error));
+    Game other;
+    CHECK(sim::replay(other.world, recording).ok);
+    const auto replayed = other.flying.fight.destination(other.world);
+    CHECK(replayed && replayed->number == 3);
+
+    // In the air one goes to the first; the next flight has no route.
+    fi::Start air = intercept();
+    air.route = start.route;
+    CHECK(game.load(state_of(air)));
+    CHECK(number() == 1);
+    CHECK(game.load(state_of(intercept())));
+    CHECK(number() == 0);
 }
 
 VIPER_TEST("flights: each has a recording that replays, and an ACMI file") {

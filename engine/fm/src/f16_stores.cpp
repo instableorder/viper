@@ -54,6 +54,17 @@ std::string_view store_name(Store store) noexcept {
     return kNames[static_cast<std::size_t>(store)];
 }
 
+bool can_carry(std::size_t station, Store store) noexcept {
+    switch (store) {
+        case Store::kNone: return station < kStations;
+        case Store::kKestrel:
+        case Store::kMerlin: return station <= 2 || (station >= 6 && station < kStations);
+        case Store::kTank370: return station == 3 || station == 5;
+        case Store::kCount: break;
+    }
+    return false;
+}
+
 std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text) {
     std::array<Store, kStations> out{};
     for (std::size_t i = 0; i < kStations; ++i) {
@@ -63,21 +74,29 @@ std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text)
         }
         const std::string_view name = text.substr(0, comma);
         text.remove_prefix(comma == std::string_view::npos ? text.size() : comma + 1);
-        const bool outer = i <= 2 || i >= 6;
-        const bool inboard = i == 3 || i == 5;
-        if (name == "-" || name == store_name(Store::kNone)) {
-            out[i] = Store::kNone;
-        } else if (name == store_name(Store::kKestrel) && outer) {
-            out[i] = Store::kKestrel;
-        } else if (name == store_name(Store::kMerlin) && outer) {
-            out[i] = Store::kMerlin;
-        } else if (name == store_name(Store::kTank370) && inboard) {
-            out[i] = Store::kTank370;
-        } else {
+        const std::string_view wanted = name == "-" ? store_name(Store::kNone) : name;
+        bool found = false;
+        for (std::size_t k = 0; k < kStoreKinds; ++k) {
+            const auto store = static_cast<Store>(k);
+            if (store_name(store) == wanted && can_carry(i, store)) {
+                out[i] = store;
+                found = true;
+            }
+        }
+        if (!found) {
             return std::nullopt;
         }
     }
     return out;
+}
+
+std::string format_loadout(const std::array<Store, kStations>& loadout) {
+    std::string text;
+    for (const Store store : loadout) {
+        text += text.empty() ? "" : ",";
+        text += store == Store::kNone ? "-" : store_name(store);
+    }
+    return text;
 }
 
 StoreDrag store_drag(const F16StoresData& data, const StoresState& loaded, double mach) noexcept {

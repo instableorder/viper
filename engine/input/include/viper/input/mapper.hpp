@@ -136,7 +136,7 @@ public:
 
     // Append the commands for `tick`: changed axes (target = axis index,
     // value = quantised value) and action edges (target = action index,
-    // value 1 or 0).
+    // value 1 or 0; for an action with a command of its own, that at the press).
     void emit(const ControlFrame& frame, sim::Tick tick, std::vector<sim::Command>& out);
     // Send every axis again at the next emit (after loading a snapshot).
     void resend_all();
@@ -147,7 +147,7 @@ public:
     [[nodiscard]] static double quantise(double v) noexcept;
 
 private:
-    std::vector<bool> local_;
+    std::vector<ActionDef> actions_;
     sim::CommandType axis_type_;
     sim::CommandType action_type_;
     std::vector<double> sent_;

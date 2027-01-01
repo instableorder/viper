@@ -27,10 +27,14 @@ add_executable(viper_unit_tests
   unit/test_guidance.cpp
   unit/test_guidance_scenarios.cpp
   unit/test_reason.cpp
+  unit/test_route.cpp
+  unit/test_route_check.cpp
   unit/test_seekers.cpp
+  unit/test_steering.cpp
   unit/test_support.cpp
   unit/test_fuze.cpp
   unit/test_platform.cpp
+  unit/test_plan.cpp
   unit/test_presentation.cpp
   unit/test_radar.cpp
   unit/test_sensors.cpp
@@ -40,6 +44,7 @@ add_executable(viper_unit_tests
   unit/test_flight_world.cpp
   unit/test_terrain.cpp
   unit/test_terrain_backdrop.cpp
+  unit/test_bc7.cpp
   unit/test_tick.cpp
   unit/test_vehicle.cpp
   unit/test_weapons.cpp
@@ -48,7 +53,7 @@ add_executable(viper_unit_tests
   unit/test_world.cpp
   "${PROJECT_SOURCE_DIR}/apps/viper/flights.cpp")
 target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
-target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
+target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::mission viper::asset viper::input
   viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound viper::bench)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -67,8 +72,13 @@ if(TARGET viper::render)
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()
 if(TARGET viper::ui)
-  target_sources(viper_unit_tests PRIVATE unit/test_menu.cpp "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp")
-  target_link_libraries(viper_unit_tests PRIVATE viper::ui)
+  target_sources(viper_unit_tests PRIVATE unit/test_map.cpp unit/test_menu.cpp unit/test_departures.cpp unit/test_planner.cpp
+    "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp" "${PROJECT_SOURCE_DIR}/apps/viper/departures.cpp"
+    "${PROJECT_SOURCE_DIR}/apps/viper/planner.cpp" "${PROJECT_SOURCE_DIR}/apps/viper/plan_check.cpp")
+  target_link_libraries(viper_unit_tests PRIVATE viper::ui viper::map viper_stb)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(unit/test_map.cpp PROPERTIES COMPILE_OPTIONS "-Wno-maybe-uninitialized")  # stb
+  endif()
 endif()
 add_test(NAME unit COMMAND viper_unit_tests)
 
@@ -323,15 +333,18 @@ endif()
 # uploads them with its screenshots). Fails on any complaint of RmlUi's and on
 # anything the game's renderer cannot draw.
 if(TARGET viper::ui)
-  add_executable(viper_ui_shot ui/ui_shot.cpp ui/soft_render.cpp "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp")
+  add_executable(viper_ui_shot ui/ui_shot.cpp ui/soft_render.cpp "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp"
+    "${PROJECT_SOURCE_DIR}/apps/viper/departures.cpp"
+    "${PROJECT_SOURCE_DIR}/apps/viper/planner.cpp" "${PROJECT_SOURCE_DIR}/apps/viper/plan_check.cpp")
   target_include_directories(viper_ui_shot PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
-  target_link_libraries(viper_ui_shot PRIVATE viper::ui viper::core viper_stb)
+  target_link_libraries(viper_ui_shot PRIVATE viper::ui viper::fight viper::core viper_stb)
   viper_target(viper_ui_shot)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(viper_ui_shot PRIVATE -Wno-maybe-uninitialized)  # stb, as above
   endif()
   add_test(NAME ui_screens
-    COMMAND viper_ui_shot ${PROJECT_SOURCE_DIR}/data ${CMAKE_BINARY_DIR}/screenshots
+    COMMAND viper_ui_shot ${PROJECT_SOURCE_DIR}/data ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test
+            ${CMAKE_BINARY_DIR}/screenshots
             ${CMAKE_CURRENT_SOURCE_DIR}/ui/parts.rml)
 endif()
 
@@ -424,6 +437,25 @@ add_test(NAME headless_wingman_replay
 set_tests_properties(headless_wingman_replay PROPERTIES
   FIXTURES_REQUIRED wingman_recording
   PASS_REGULAR_EXPRESSION "OK: ticks 0 to 2400, [0-9]+ hashes checked")
+
+# The example route can be flown; with an earlier time over the target it cannot.
+add_test(NAME headless_check_route
+  COMMAND viper_headless --check-route ${PROJECT_SOURCE_DIR}/data/routes/ranges.route
+          --loadout -,kestrel,-,-,-,-,-,kestrel,-)
+add_test(NAME headless_check_route_too_fast
+  COMMAND viper_headless --check-route ${PROJECT_SOURCE_DIR}/tests/headless/too_fast.route
+          --loadout -,kestrel,-,-,-,-,-,kestrel,-)
+set_tests_properties(headless_check_route_too_fast PROPERTIES
+  PASS_REGULAR_EXPRESSION "WARNING: 2 to 9: [0-9]+ knots is too fast")
+
+# A flight with a route, and none with a route that has an error.
+add_test(NAME headless_route
+  COMMAND viper_headless --world flight --no-terrain --seconds 1
+          --route ${PROJECT_SOURCE_DIR}/data/routes/ranges.route)
+add_test(NAME headless_route_missing
+  COMMAND viper_headless --world flight --no-terrain --seconds 1 --route none.route)
+set_tests_properties(headless_route_missing PROPERTIES
+  PASS_REGULAR_EXPRESSION "cannot open none.route")
 
 # weapons.reload through the headless console: both apps call
 # session::weapons_reload (unit-tested in test_session.cpp); this exercises the
