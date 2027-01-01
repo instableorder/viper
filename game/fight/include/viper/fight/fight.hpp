@@ -48,8 +48,8 @@ public:
     // F-16.
     bool populate(sim::World& world, const std::optional<Setup>& bandit = std::nullopt);
 
-    // The player's F-16 (the first vehicle of kind kF16).
-    [[nodiscard]] sim::SimId player(const sim::World& world) const;
+    // The player's F-16; invalid in a world without one.
+    [[nodiscard]] sim::SimId player(const sim::World&) const { return flight_.player(); }
 
     // The player's radar for an ACMI sample (presentation).
     [[nodiscard]] flight::AcmiRadar acmi_radar(const sim::World& world) const;

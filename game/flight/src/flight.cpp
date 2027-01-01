@@ -205,6 +205,10 @@ void Flight::arm(sim::World& world, const weapons::WeaponLibrary& library, sim::
     f16_->arm(world, library, events, replace);
 }
 
+sim::SimId Flight::player() const noexcept {
+    return f16_->player();
+}
+
 const fm::F16& Flight::jet() const noexcept {
     return f16_->jet();
 }
@@ -241,19 +245,17 @@ std::vector<sim::EntityPose> Flight::entities(const sim::World& world) const {
 
 JetView Flight::view(const sim::World& world) const {
     JetView v;
-    world.ecs().each_chunk<PilotControls>(
-        [&](std::uint32_t n, const sim::Entity*, const PilotControls* rows) {
-            if (n == 0) {
-                return;
-            }
-            const PilotControls& pc = rows[0];
-            v.axes = pc.axes;
-            v.speed_brake = pc.speed_brake;
-            v.nws = pc.nosewheel_steering;
-            v.pitch_trim = pc.pitch_trim;
-            v.roll_trim = pc.roll_trim;
-            v.yaw_trim = pc.yaw_trim;
-        });
+    world.ecs().each<PilotControls>([&](sim::Entity e, const PilotControls& pc) {
+        if (world.ecs().sim_id(e) != player()) {
+            return;
+        }
+        v.axes = pc.axes;
+        v.speed_brake = pc.speed_brake;
+        v.nws = pc.nosewheel_steering;
+        v.pitch_trim = pc.pitch_trim;
+        v.roll_trim = pc.roll_trim;
+        v.yaw_trim = pc.yaw_trim;
+    });
     world.ecs().each_chunk<StoresControl>(
         [&](std::uint32_t n, const sim::Entity*, const StoresControl* rows) {
             if (n > 0) {

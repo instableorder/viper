@@ -188,7 +188,8 @@ struct F16Vehicle::Tunings {
 
 F16Vehicle::F16Vehicle(sim::World& world, const std::filesystem::path& data_dir,
                        world::Environment& env)
-    : jet_(std::make_unique<fm::F16>(data_dir / "fm")),
+    : data_(fm::F16Data::load(data_dir / "fm")),
+      player_{.id = {}, .model = std::make_unique<fm::F16>(data_)},
       env_(env),
       tunings_(std::make_unique<Tunings>()) {
     sim::Ecs& ecs = world.ecs();
@@ -221,49 +222,45 @@ std::span<const sim::CommandType> F16Vehicle::command_types() const noexcept {
     return kCommandTypes;
 }
 
-sim::Entity F16Vehicle::spawn(sim::World& world, const Spawn& spawn) {
+F16Vehicle::Airframe& F16Vehicle::airframe(sim::SimId id) noexcept {
+    const auto other = std::ranges::find(others_, id, &Airframe::id);
+    return other != others_.end() ? *other : player_;
+}
+
+const F16Vehicle::Airframe& F16Vehicle::airframe(sim::SimId id) const noexcept {
+    const auto other = std::ranges::find(others_, id, &Airframe::id);
+    return other != others_.end() ? *other : player_;
+}
+
+void F16Vehicle::place(fm::F16& model, const Spawn& spawn) const {
     constexpr double kRad = 0.017453292519943295;
-    sim::Ecs& ecs = world.ecs();
-    bool exists = false;
-    ecs.each_chunk<FmState>(
-        [&](std::uint32_t n, const sim::Entity*, const FmState*) { exists = exists || n > 0; });
-    if (exists) {
-        VIPER_LOG_ERROR("flight", "this world already has an F-16: one per world for now");
-        return {};
-    }
-    const bool airborne = spawn.altitude > 0.0;
-    jet_->set_loadout(spawn.loadout);
-    if (airborne) {
-        if (!jet_->place_in_air(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.altitude,
+    model.set_loadout(spawn.loadout);
+    if (spawn.altitude > 0.0) {
+        if (!model.place_in_air(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.altitude,
                                 spawn.heading_deg * kRad, spawn.tas, env_.atmosphere(),
                                 spawn.fuel_fraction)) {
             VIPER_LOG_WARN("flight", "no trim at {:.0f} m, {:.0f} m/s", spawn.altitude, spawn.tas);
         }
     } else {
-        jet_->place_on_ground(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.heading_deg * kRad,
+        model.place_on_ground(spawn.lat_deg * kRad, spawn.lon_deg * kRad, spawn.heading_deg * kRad,
                               env_.ground(), 0.0, spawn.fuel_fraction);
     }
-    const sim::Entity e =
-        ecs.create<PilotControls, FmState, StoresControl, Dispenser, world::Kinematics,
-                   world::Signature, world::Emitter, world::Designation, world::Health>();
-    ecs.get<Dispenser>(e) = {kInitialFlares, kInitialChaff,
-                             static_cast<std::uint32_t>(world.tick()) - kMinDispenseTicks};
-    ecs.get<PilotControls>(e) = PilotControls{};  // create() zero-fills
-    StoresControl& sc = ecs.get<StoresControl>(e);
-    sc = StoresControl{};
-    // The last release lies one minimum interval back: the first may go at once.
-    sc.last_release_tick = static_cast<std::uint32_t>(world.tick()) - kMinReleaseTicks;
-    if (airborne) {
-        PilotControls& pc = ecs.get<PilotControls>(e);
+}
+
+void F16Vehicle::begin(sim::Ecs& ecs, sim::Entity e, const fm::F16& model,
+                       const Spawn& spawn) const {
+    PilotControls& pc = ecs.get<PilotControls>(e);
+    pc = PilotControls{};  // create() zero-fills
+    if (spawn.altitude > 0.0) {
         pc.gear_down = false;
-        pc.axes[axis::kThrottle] = jet_->trim_throttle();
+        pc.axes[axis::kThrottle] = model.trim_throttle();
     }
     FmState& st = ecs.get<FmState>(e);
     st.ground_elevation = spawn.elevation;
     st.geoid_undulation = env_.atmosphere().geoid_undulation;
-    st.layout = jet_->state_layout();
-    st.data = jet_->data().fingerprint;
-    st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
+    st.layout = model.state_layout();
+    st.data = model.data().fingerprint;
+    st.size = static_cast<std::uint32_t>(model.save_state(st.values));
     const auto& body = tunings_->body;
     world::Signature& sig = ecs.get<world::Signature>(e);
     sig.heat_aspect = {fm::constant(body, "heat_nose"), fm::constant(body, "heat_beam"),
@@ -275,30 +272,54 @@ sim::Entity F16Vehicle::spawn(sim::World& world, const Spawn& spawn) {
     sig.side = byte_constant(body, "side");
     sig.hardness = byte_constant(body, "hardness");
     ecs.get<world::Health>(e).value = fm::constant(body, "health");
-    ecs.get<world::Emitter>(e).boresight_body = {1.0, 0.0, 0.0};
-    publish(ecs.get<world::Kinematics>(e), sig, true);
+    publish(model, ecs.get<world::Kinematics>(e), sig, true);
     VIPER_LOG_INFO("flight", "F-16 {} at {:.4f} {:.4f}, heading {:.0f}, {} state values",
-                   airborne ? "in the air" : "on the ground", spawn.lat_deg, spawn.lon_deg,
-                   spawn.heading_deg, st.size);
+                   spawn.altitude > 0.0 ? "in the air" : "on the ground", spawn.lat_deg,
+                   spawn.lon_deg, spawn.heading_deg, st.size);
+}
+
+sim::Entity F16Vehicle::spawn(sim::World& world, const Spawn& spawn) {
+    sim::Ecs& ecs = world.ecs();
+    if (!ecs.find(player_.id).is_null()) {
+        VIPER_LOG_ERROR("flight", "this world already has the player's F-16");
+        return {};
+    }
+    place(*player_.model, spawn);
+    const sim::Entity e =
+        ecs.create<PilotControls, FmState, StoresControl, Dispenser, world::Kinematics,
+                   world::Signature, world::Emitter, world::Designation, world::Health>();
+    player_.id = ecs.sim_id(e);
+    ecs.get<Dispenser>(e) = {kInitialFlares, kInitialChaff,
+                             static_cast<std::uint32_t>(world.tick()) - kMinDispenseTicks};
+    StoresControl& sc = ecs.get<StoresControl>(e);
+    sc = StoresControl{};
+    // The last release lies one minimum interval back: the first may go at once.
+    sc.last_release_tick = static_cast<std::uint32_t>(world.tick()) - kMinReleaseTicks;
+    ecs.get<world::Emitter>(e).boresight_body = {1.0, 0.0, 0.0};
+    begin(ecs, e, *player_.model, spawn);
     return e;
 }
 
-void F16Vehicle::publish(world::Kinematics& k, world::Signature& sig, bool first) const {
-    const fm::BodyState& s = jet_->state();
+void F16Vehicle::publish(const fm::F16& model, world::Kinematics& k, world::Signature& sig,
+                         bool first) const {
+    const fm::BodyState& s = model.state();
     constexpr double dt = sim::kTickSeconds;
     k.acceleration = first ? sim::Vec3{} : (s.velocity - k.velocity) / dt;
     k.ecef = s.position;
     k.velocity = s.velocity;
     k.attitude = s.attitude;
-    sig.heat = tunings_->heat_by_power(jet_->engine().power());
-    sig.skin_heat = tunings_->skin_by_mach(jet_->flight_data(env_.atmosphere()).mach);
+    sig.heat = tunings_->heat_by_power(model.engine().power());
+    sig.skin_heat = tunings_->skin_by_mach(model.flight_data(env_.atmosphere()).mach);
 }
 
 void F16Vehicle::restore(sim::World& world) {
-    health_dead_ = false;
+    player_.id = {};
+    player_.dead = false;
+    others_.clear();
     world.ecs().each<FmState>([&](sim::Entity e, const FmState& st) {
-        health_dead_ =
-            world.ecs().has<world::Health>(e) && world.ecs().get<world::Health>(e).dead != 0;
+        Airframe& jet = player_;
+        jet.id = world.ecs().sim_id(e);
+        jet.dead = world.ecs().has<world::Health>(e) && world.ecs().get<world::Health>(e).dead != 0;
         if (!world.ecs().has<world::Kinematics>(e) || !world.ecs().has<world::Signature>(e)) {
             VIPER_LOG_ERROR("flight",
                             "the jet in this snapshot lacks the shared world components "
@@ -320,19 +341,19 @@ void F16Vehicle::restore(sim::World& world) {
         env_.set_flat_elevation(st.ground_elevation);
         env_.atmosphere().geoid_undulation = st.geoid_undulation;
         const std::span<const double> values{st.values.data(), st.size};
-        if (st.layout != jet_->state_layout()) {
+        if (st.layout != jet.model->state_layout()) {
             VIPER_LOG_ERROR("flight",
                             "snapshot FM state was saved by a build with another state layout "
                             "({:016x}, this build {:016x}): not loaded",
-                            st.layout, jet_->state_layout());
-        } else if (st.data != jet_->data().fingerprint) {
+                            st.layout, jet.model->state_layout());
+        } else if (st.data != jet.model->data().fingerprint) {
             VIPER_LOG_ERROR("flight",
                             "snapshot FM state was flown with other flight-model data "
                             "({:016x}, this build {:016x}): not loaded",
-                            st.data, jet_->data().fingerprint);
-        } else if (!jet_->load_state(values)) {
+                            st.data, jet.model->data().fingerprint);
+        } else if (!jet.model->load_state(values)) {
             VIPER_LOG_ERROR("flight", "snapshot FM state has {} values, this build expects {}",
-                            st.size, jet_->state_size());
+                            st.size, jet.model->state_size());
         }
     });
     // The rail-seeker cache is derived, not saved (stores_control.hpp): refresh
@@ -349,31 +370,31 @@ void F16Vehicle::update_impact_prediction(const sim::World& world) {
     if (library_ == nullptr) {
         return;
     }
-    world.ecs().each<StoresControl, world::Kinematics>(
-        [&](sim::Entity, const StoresControl& sc, const world::Kinematics& kin) {
-            if (sc.selected >= fm::kStations) {
-                return;
-            }
-            const std::optional<std::uint16_t>& weapon =
-                weapon_of_store_[static_cast<std::size_t>(jet_->stores().store[sc.selected])];
-            if (!weapon) {
-                return;
-            }
-            const weapons::WeaponDefinition& def = (*library_)[*weapon];
-            if (def.guidance.kind != weapons::GuidanceKind::None) {
-                return;
-            }
-            // The release launches from the station's position and velocity
-            // (release() uses station_state), which includes the rotation
-            // term; the cue must fly from the same state, not the CG's.
-            const fm::F16::StationState at = jet_->station_state(sc.selected);
-            world::Kinematics station_kin = kin;
-            station_kin.velocity = at.velocity;
-            const weapons::ImpactPrediction p =
-                weapons::predict_impact(def, env_, station_kin, at.position);
-            impact_point_ = p.point_ecef;
-            impact_valid_ = p.valid;
-        });
+    world.ecs().each<StoresControl, world::Kinematics>([&](sim::Entity, const StoresControl& sc,
+                                                           const world::Kinematics& kin) {
+        if (sc.selected >= fm::kStations) {
+            return;
+        }
+        const std::optional<std::uint16_t>& weapon =
+            weapon_of_store_[static_cast<std::size_t>(player_.model->stores().store[sc.selected])];
+        if (!weapon) {
+            return;
+        }
+        const weapons::WeaponDefinition& def = (*library_)[*weapon];
+        if (def.guidance.kind != weapons::GuidanceKind::None) {
+            return;
+        }
+        // The release launches from the station's position and velocity
+        // (release() uses station_state), which includes the rotation
+        // term; the cue must fly from the same state, not the CG's.
+        const fm::F16::StationState at = player_.model->station_state(sc.selected);
+        world::Kinematics station_kin = kin;
+        station_kin.velocity = at.velocity;
+        const weapons::ImpactPrediction p =
+            weapons::predict_impact(def, env_, station_kin, at.position);
+        impact_point_ = p.point_ecef;
+        impact_valid_ = p.valid;
+    });
 }
 
 void F16Vehicle::control(sim::World& world, const sim::Command& c) {
@@ -388,7 +409,10 @@ void F16Vehicle::control(sim::World& world, const sim::Command& c) {
             return;
         default: break;
     }
-    world.ecs().each<PilotControls>([&](sim::Entity, PilotControls& pc) {
+    world.ecs().each<PilotControls>([&](sim::Entity e, PilotControls& pc) {
+        if (world.ecs().sim_id(e) != player_.id) {
+            return;
+        }
         if (c.type == command::kAxis) {
             if (c.target < axis::kCount) {
                 const bool unipolar =
@@ -456,7 +480,7 @@ void F16Vehicle::arm(sim::World& world, const weapons::WeaponLibrary& library,
     }
     std::array<std::optional<std::uint16_t>, fm::kStoreKinds> resolved{};
     for (std::size_t k = 1; k < fm::kStoreKinds; ++k) {
-        std::string name = jet_->data().stores.store[k].weapon;
+        std::string name = player_.model->data().stores.store[k].weapon;
         for (const StoreWeapon& r : replace) {
             if (static_cast<std::size_t>(r.store) == k) {
                 name = std::string(r.weapon);
@@ -486,7 +510,7 @@ void F16Vehicle::master_arm(sim::World& world, bool armed) {
 
 void F16Vehicle::select_station(sim::World& world, std::uint32_t target) {
     world.ecs().each<StoresControl>([&](sim::Entity, StoresControl& sc) {
-        const fm::StoresState& stores = jet_->stores();
+        const fm::StoresState& stores = player_.model->stores();
         if (target < fm::kStations) {
             sc.selected = static_cast<std::uint8_t>(target);
         } else if (target == kNoStation) {
@@ -533,7 +557,7 @@ void F16Vehicle::dispense(sim::World& world, std::uint32_t kind) {
         sim::Vec3 velocity;
         std::uint8_t side;
     };
-    std::optional<Request> request;  // one jet per world
+    std::optional<Request> request;  // only the player's jet has a dispenser
     world.ecs().each<Dispenser, world::Kinematics, world::Signature>(
         [&](sim::Entity, Dispenser& d, const world::Kinematics& kin, const world::Signature& sig) {
             std::uint16_t& count = decoy_kind == world::decoy::kFlare ? d.flares : d.chaff;
@@ -609,67 +633,67 @@ void F16Vehicle::update_rail_seeker(const sim::World& world) {
     world::Kinematics jet_kin{};
     const weapons::WeaponDefinition* def = nullptr;
     bool slaved = false;
-    ecs.each<StoresControl, world::Kinematics, world::Designation>(
-        [&](sim::Entity e, const StoresControl& sc, const world::Kinematics& kin,
-            const world::Designation& des) {
-            if (sc.master_arm == 0 || sc.selected >= fm::kStations) {
-                return;  // safe, or nothing selected: the seeker is not alive
-            }
-            const std::optional<std::uint16_t>& weapon =
-                weapon_of_store_[static_cast<std::size_t>(jet_->stores().store[sc.selected])];
-            if (library_ == nullptr || !weapon) {
-                return;  // the station carries nothing launchable
-            }
-            const weapons::WeaponDefinition& d = (*library_)[*weapon];
-            if (d.seeker.kind != weapons::SeekerKind::Infrared) {
-                // Only the infrared seeker has a rail model (W10b P4). None and
-                // RadarActive need no pre-launch lock at all; the other
-                // lock-before-launch kinds (semi-active radar, anti-radiation,
-                // laser, imaging IR — W13/W16) keep the release rule's
-                // designation gate until they get one of their own (review
-                // 160 m1): running them through this infrared model would give
-                // them an IR lock (sensitivity 0 for a non-IR weapon locks any
-                // hot source) and a Track SeekerSystem::step never services.
-                return;
-            }
-            def = &d;  // the scan below reads it; set only for the IR model
-            rs.alive = true;
-            jet = e;
-            jet_kin = kin;
-            rs.threshold = def->seeker.ir.sensitivity;  // until a source has a signal
-            // The head's boresight: the jet's nose, the launch attitude's body x
-            // the munition's seeker starts on (munition.hpp).
-            const sim::Vec3 boresight = sim::rotate(jet_kin.attitude, {1.0, 0.0, 0.0});
-            rs.axis = boresight;
-            if (des.kind == world::designation::kNone || !des.target.valid()) {
-                return;  // nothing designated: the scan below may self-acquire
-            }
-            const sim::Entity t = ecs.find(des.target);
-            if (t.is_null() || !ecs.has<world::Kinematics>(t) || !ecs.has<world::Signature>(t)) {
-                return;  // the designation names nothing the seeker can see
-            }
-            const world::Kinematics& tk = ecs.get<world::Kinematics>(t);
-            const world::Signature& ts = ecs.get<world::Signature>(t);
-            // The shared gate chain (evaluate_rail_source): the category mask,
-            // the range floor and the slaving cone decide whether the
-            // designation is valid for this seeker at all; the signal and the
-            // threshold it sets decide whether the lock holds.
-            const RailSourceEval ev = evaluate_rail_source(env_, boresight, kin, d, tk, ts);
-            if (!ev.admitted) {
-                return;  // category, co-located or outside the cone: not a valid
-                         // designation for this seeker; the scan below runs
-                         // the same gates
-            }
-            slaved = true;
-            rs.target = des.target;
-            rs.axis = ev.dir;  // slaved to the designation
-            rs.signal = ev.signal;
-            if (!(rs.signal > 0.0)) {
-                return;  // masked or silent: no lock against any threshold
-            }
-            rs.threshold = ev.threshold;
-            rs.locked = rs.signal > rs.threshold;
-        });
+    ecs.each<StoresControl, world::Kinematics,
+             world::Designation>([&](sim::Entity e, const StoresControl& sc,
+                                     const world::Kinematics& kin, const world::Designation& des) {
+        if (sc.master_arm == 0 || sc.selected >= fm::kStations) {
+            return;  // safe, or nothing selected: the seeker is not alive
+        }
+        const std::optional<std::uint16_t>& weapon =
+            weapon_of_store_[static_cast<std::size_t>(player_.model->stores().store[sc.selected])];
+        if (library_ == nullptr || !weapon) {
+            return;  // the station carries nothing launchable
+        }
+        const weapons::WeaponDefinition& d = (*library_)[*weapon];
+        if (d.seeker.kind != weapons::SeekerKind::Infrared) {
+            // Only the infrared seeker has a rail model (W10b P4). None and
+            // RadarActive need no pre-launch lock at all; the other
+            // lock-before-launch kinds (semi-active radar, anti-radiation,
+            // laser, imaging IR — W13/W16) keep the release rule's
+            // designation gate until they get one of their own (review
+            // 160 m1): running them through this infrared model would give
+            // them an IR lock (sensitivity 0 for a non-IR weapon locks any
+            // hot source) and a Track SeekerSystem::step never services.
+            return;
+        }
+        def = &d;  // the scan below reads it; set only for the IR model
+        rs.alive = true;
+        jet = e;
+        jet_kin = kin;
+        rs.threshold = def->seeker.ir.sensitivity;  // until a source has a signal
+        // The head's boresight: the jet's nose, the launch attitude's body x
+        // the munition's seeker starts on (munition.hpp).
+        const sim::Vec3 boresight = sim::rotate(jet_kin.attitude, {1.0, 0.0, 0.0});
+        rs.axis = boresight;
+        if (des.kind == world::designation::kNone || !des.target.valid()) {
+            return;  // nothing designated: the scan below may self-acquire
+        }
+        const sim::Entity t = ecs.find(des.target);
+        if (t.is_null() || !ecs.has<world::Kinematics>(t) || !ecs.has<world::Signature>(t)) {
+            return;  // the designation names nothing the seeker can see
+        }
+        const world::Kinematics& tk = ecs.get<world::Kinematics>(t);
+        const world::Signature& ts = ecs.get<world::Signature>(t);
+        // The shared gate chain (evaluate_rail_source): the category mask,
+        // the range floor and the slaving cone decide whether the
+        // designation is valid for this seeker at all; the signal and the
+        // threshold it sets decide whether the lock holds.
+        const RailSourceEval ev = evaluate_rail_source(env_, boresight, kin, d, tk, ts);
+        if (!ev.admitted) {
+            return;  // category, co-located or outside the cone: not a valid
+                     // designation for this seeker; the scan below runs
+                     // the same gates
+        }
+        slaved = true;
+        rs.target = des.target;
+        rs.axis = ev.dir;  // slaved to the designation
+        rs.signal = ev.signal;
+        if (!(rs.signal > 0.0)) {
+            return;  // masked or silent: no lock against any threshold
+        }
+        rs.threshold = ev.threshold;
+        rs.locked = rs.signal > rs.threshold;
+    });
     // Boresight self-acquisition (W10b P4b): the head scans for a lockable
     // source itself when no valid designation owns it. The same gates as the
     // designation path — evaluate_rail_source, the one definition both run
@@ -746,7 +770,7 @@ bool F16Vehicle::shot_ready(const sim::World& world) const {
         if (sc.master_arm == 0 || sc.selected >= fm::kStations) {
             return;
         }
-        const fm::Store kind = jet_->stores().store[sc.selected];
+        const fm::Store kind = player_.model->stores().store[sc.selected];
         if (kind == fm::Store::kNone) {
             return;
         }
@@ -755,7 +779,7 @@ bool F16Vehicle::shot_ready(const sim::World& world) const {
         if (library_ == nullptr || !weapon) {
             return;
         }
-        const fm::FlightData fd = jet_->flight_data(env_.atmosphere());
+        const fm::FlightData fd = player_.model->flight_data(env_.atmosphere());
         if (fd.weight_on_wheels || fd.nz < kReleaseNzMin || fd.nz > kReleaseNzMax) {
             return;
         }
@@ -792,11 +816,11 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
                 return refuse(refusal::kNoSelection);
             }
             const std::size_t station = sc.selected;
-            const fm::Store kind = jet_->stores().store[station];
+            const fm::Store kind = player_.model->stores().store[station];
             if (kind == fm::Store::kNone) {
                 return refuse(refusal::kEmpty);
             }
-            const fm::FlightData fd = jet_->flight_data(env_.atmosphere());
+            const fm::FlightData fd = player_.model->flight_data(env_.atmosphere());
             if (fd.weight_on_wheels) {
                 return refuse(refusal::kOnGround);
             }
@@ -835,14 +859,14 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             }
             // 3. The store leaves; the flight model's state goes back to FmState
             // (4. the station's position and velocity, before the CG moves).
-            const fm::F16::StationState at = jet_->station_state(station);
-            jet_->release(station);
-            st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
+            const fm::F16::StationState at = player_.model->station_state(station);
+            player_.model->release(station);
+            st.size = static_cast<std::uint32_t>(player_.model->save_state(st.values));
             sc.last_release_tick = now;
             sc.last_refusal = refusal::kNone;
             launch.ecef = at.position;
             launch.velocity = at.velocity;
-            launch.attitude = jet_->state().attitude;
+            launch.attitude = player_.model->state().attitude;
             launch.launcher = ecs.sim_id(e);
             launch.side = sig.side;
             launch.target = des.target;
@@ -878,7 +902,7 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
             released = true;
             // 6. On to the next station with the same store; none: stay, and
             // a ripple has nothing more to go.
-            const std::uint8_t next = next_alternating(jet_->stores(), kind, station);
+            const std::uint8_t next = next_alternating(player_.model->stores(), kind, station);
             if (next != kNoStation) {
                 sc.selected = next;
             }
@@ -915,8 +939,9 @@ void F16Vehicle::step(sim::World& world) {
 
     step_ripple(world);  // before the step, as a command would act at the tick's start
     world.ecs().each<PilotControls, FmState, world::Kinematics, world::Signature, world::Health>(
-        [&](sim::Entity, PilotControls& pc, FmState& st, world::Kinematics& kin,
+        [&](sim::Entity e, PilotControls& pc, FmState& st, world::Kinematics& kin,
             world::Signature& sig, world::Health& h) {
+            Airframe& jet = airframe(world.ecs().sim_id(e));
             const auto held = [&](std::size_t a) { return pc.held[a] != 0 ? 1.0 : 0.0; };
             pc.pitch_trim = std::clamp(
                 pc.pitch_trim +
@@ -949,30 +974,30 @@ void F16Vehicle::step(sim::World& world) {
             c.speed_brake = pc.speed_brake;
             c.gear_down = pc.gear_down;
             c.nosewheel_steering = pc.nosewheel_steering;
-            const bool was_failed = jet_->failed();
-            jet_->step(c, env_.ground(), env_.atmosphere());
-            if (jet_->failed() && !was_failed) {
+            const bool was_failed = jet.model->failed();
+            jet.model->step(c, env_.ground(), env_.atmosphere());
+            if (jet.model->failed() && !was_failed) {
                 VIPER_LOG_ERROR("flight",
                                 "flight model produced a non-finite value at t = {:.2f} s: "
                                 "the aircraft is frozen at its last good state",
-                                jet_->time());
+                                jet.model->time());
             }
-            st.size = static_cast<std::uint32_t>(jet_->save_state(st.values));
-            publish(kin, sig, false);
+            st.size = static_cast<std::uint32_t>(jet.model->save_state(st.values));
+            publish(*jet.model, kin, sig, false);
             // The jet's Health (W11): whatever takes its last Health ends the
-            // jet for now — one log per death (the rising edge of health_dead_,
+            // jet for now — one log per death (the rising edge of Airframe::dead,
             // so a reload that restores a living Health clears it silently and
             // a second death would log again), then the flag Flight::view()
             // reads. What death does to the flight is the aircraft damage
             // plan's business (docs/plans/W11-fuze-and-damage.md).
             const bool dead = h.dead != 0;
-            if (dead && !health_dead_) {
+            if (dead && !jet.dead) {
                 VIPER_LOG_WARN("flight",
                                "the jet's Health is dead at t = {:.2f} s: the aircraft is a "
                                "wreck for now (the damage plan owns what death does)",
-                               jet_->time());
+                               jet.model->time());
             }
-            health_dead_ = dead;
+            jet.dead = dead;
         });
     // The pre-launch seeker (W10b P4) reads this tick's published pose and the
     // designations as they now stand. It refreshes on the Systems group's due
@@ -994,12 +1019,10 @@ void F16Vehicle::step(sim::World& world) {
 
 void F16Vehicle::collect(const sim::World& world, std::vector<sim::VehicleState>& out) const {
     const sim::Ecs& ecs = world.ecs();
-    ecs.each_chunk<FmState>([&](std::uint32_t n, const sim::Entity* entities, const FmState*) {
-        if (n == 0) {
-            return;
-        }
-        const fm::BodyState& s = jet_->state();
-        out.push_back({ecs.sim_id(entities[0]), kind::kF16, s.position, s.velocity, s.attitude});
+    ecs.each<FmState>([&](sim::Entity e, const FmState&) {
+        const sim::SimId id = ecs.sim_id(e);
+        const fm::BodyState& s = airframe(id).model->state();
+        out.push_back({id, kind::kF16, s.position, s.velocity, s.attitude});
     });
 }
 

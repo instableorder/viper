@@ -15,8 +15,9 @@
 // jet's StoresControl component (stores_control.hpp); the release rule is
 // release() in f16_vehicle.cpp.
 //
-// One F-16 per world for now: the flight-model object holds the dynamic
-// state of a single jet between ticks. spawn() refuses a second one.
+// One of the jets is the player's: the commands, the stores control, the rail
+// seeker and the release cue are its own. Each jet has a flight-model object,
+// which holds its dynamic state between ticks; the data behind them is shared.
 #pragma once
 
 #include <viper/flight/flight.hpp>
@@ -56,18 +57,21 @@ public:
     void restore(sim::World& world) override;
     void collect(const sim::World& world, std::vector<sim::VehicleState>& out) const override;
 
-    // Place the jet (on the ground, or trimmed in the air when
+    // Place the player's jet (on the ground, or trimmed in the air when
     // spawn.altitude > 0) over the environment's surface and create its
-    // entity. Returns a null entity if the world already has an F-16.
+    // entity. Returns a null entity if the world already has it.
     sim::Entity spawn(sim::World& world, const Spawn& spawn);
 
-    [[nodiscard]] const fm::F16& jet() const noexcept { return *jet_; }
+    // The player's jet: who it is (invalid in a world without one), and its flight
+    // model, which is always there.
+    [[nodiscard]] sim::SimId player() const noexcept { return player_.id; }
+    [[nodiscard]] const fm::F16& jet() const noexcept { return *player_.model; }
 
-    // The jet's Health is dead (W11): F16Vehicle::step watches the Health,
+    // The player's Health is dead (W11): F16Vehicle::step watches the Health,
     // logs the death once and keeps this flag; Flight::view() copies it into
     // JetView::dead. Setup state, not sim state: a reload that restores a
     // living Health clears it on the next step.
-    [[nodiscard]] bool health_dead() const noexcept { return health_dead_; }
+    [[nodiscard]] bool health_dead() const noexcept { return player_.dead; }
 
     // Flight::arm: resolve the stores' weapons and remember where to spawn.
     void arm(sim::World& world, const weapons::WeaponLibrary& library, sim::EventBuffer* events,
@@ -97,9 +101,27 @@ public:
 private:
     struct Tunings;
 
-    // Write the jet's pose and heat into its shared world components;
+    // What a jet has beside its components. Setup state, rebuilt by restore().
+    struct Airframe {
+        sim::SimId id;
+        std::unique_ptr<fm::F16> model;
+        // Its Health went dead on an earlier step (W11): the one-shot log in
+        // step() fires on the rising edge of this.
+        bool dead = false;
+    };
+
+    // The airframe of a jet that spawn() or restore() has seen.
+    [[nodiscard]] Airframe& airframe(sim::SimId id) noexcept;
+    [[nodiscard]] const Airframe& airframe(sim::SimId id) const noexcept;
+
+    void place(fm::F16& model, const Spawn& spawn) const;
+    // Fill the components every jet has from its model, just placed.
+    void begin(sim::Ecs& ecs, sim::Entity e, const fm::F16& model, const Spawn& spawn) const;
+
+    // Write a jet's pose and heat into its shared world components;
     // `first`: no earlier velocity to estimate the acceleration from.
-    void publish(world::Kinematics& k, world::Signature& sig, bool first) const;
+    void publish(const fm::F16& model, world::Kinematics& k, world::Signature& sig,
+                 bool first) const;
 
     // Stores control (W06). A press or a ripple tick releases one store when
     // the rule allows; each refusal is written to StoresControl::last_refusal.
@@ -129,11 +151,9 @@ private:
     // Refresh the impact prediction cache from the selected store (W14).
     void update_impact_prediction(const sim::World& world);
 
-    std::unique_ptr<fm::F16> jet_;
-    // The jet's Health went dead on an earlier step (W11): the one-shot log
-    // in step() fires on the rising edge of this, and the flag is what
-    // Flight::view() reads. Not sim state.
-    bool health_dead_ = false;
+    std::shared_ptr<const fm::F16Data> data_;
+    Airframe player_;
+    std::vector<Airframe> others_;
     // Armament (setup, not state): null library = no weapons.
     const weapons::WeaponLibrary* library_ = nullptr;
     sim::EventBuffer* events_ = nullptr;

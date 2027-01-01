@@ -1,4 +1,4 @@
-// The flight world (M6): one F-16 (the M3 flight model) flown by the pilot's
+// The flight world (M6): the F-16 (the M3 flight model) flown by the pilot's
 // controls, which arrive only as sim commands (DR-02). This is what the
 // HOTAS drives, what recordings capture and what replays reproduce; M7
 // builds the first playable on it (terrain from M4, cockpit and HUD from M5).
@@ -11,9 +11,9 @@
 // The flight model's dynamic state lives in a saved component, written after
 // every step and read back after a snapshot load, so snapshots, state hashes
 // and replays cover the whole jet (FLCS filters, actuators and engine too).
-// One aircraft for now. What all vehicles share, the ground (the terrain
-// service, or a flat plane at the spawn elevation) and the air, is the
-// world::Environment the session owns and Flight flies through.
+// What all vehicles share, the ground (the terrain service, or a flat plane at
+// the spawn elevation) and the air, is the world::Environment the session owns
+// and Flight flies through.
 //
 // The jet is also an ordinary entity to everyone else: its entity carries the
 // shared world components (Kinematics, Signature, Emitter, Designation,
@@ -358,6 +358,8 @@ public:
     // the presentation buffer.
     [[nodiscard]] JetView view(const sim::World& world) const;
     [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
+    // The player's jet: who it is (invalid in a world without one), and its flight model.
+    [[nodiscard]] sim::SimId player() const noexcept;
     [[nodiscard]] const fm::F16& jet() const noexcept;
     // The rail-seeker cache (W10b P4) lives on the jet's vehicle, beyond the
     // three display fields JetView carries — its target and axis, which the
