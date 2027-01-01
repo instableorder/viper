@@ -154,6 +154,11 @@ def area(*points):
     return ("area", points)
 
 
+def ring(middle: float, radius: float):
+    turns = [math.tau * i / 40 for i in range(40)]
+    return loop(*((middle + radius * math.sin(t), middle - radius * math.cos(t)) for t in turns))
+
+
 def box(x, y, width, height):
     return area((x, y), (x + width, y), (x + width, y + height), (x, y + height))
 
@@ -169,6 +174,10 @@ SHAPES = {
     "pointer": (30, 30, 0, [area((15, 1), (26, 28), (15, 21), (4, 28))]),
     "star": (50, 50, 2.6, [loop((25, 2), (31, 19), (48, 25), (31, 31), (25, 48), (19, 31), (2, 25), (19, 19)),
                            line((2, 25), (48, 25))]),
+    # Steerpoints, as on the map.
+    "stpt-turn": (18, 18, 1.8, [ring(9, 5)]),
+    "stpt-initial": (18, 18, 1.8, [loop((4, 4), (14, 4), (14, 14), (4, 14))]),
+    "stpt-target": (18, 18, 1.8, [loop((9, 2.5), (15.5, 14), (2.5, 14))]),
 }
 ICONS = {
     "missions": [line((9, 7), (25, 7)), line((9, 14), (25, 14)), line((9, 21), (25, 21)),

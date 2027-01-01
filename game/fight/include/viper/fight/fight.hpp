@@ -46,10 +46,10 @@ public:
     ~Fight();
 
     // After Flight::populate() in a new world: fit the player's radar, switched
-    // on, load the route, if any, and spawn a bandit if one is wanted. False if the
-    // world has no player F-16.
+    // on, load the route, if any, with this steerpoint selected (as Start::steerpoint), and spawn a
+    // bandit if one is wanted. False if the world has no player F-16.
     bool populate(sim::World& world, const std::optional<Setup>& bandit = std::nullopt,
-                  const mission::Route& route = {});
+                  const mission::Route& route = {}, std::optional<int> steerpoint = {});
 
     // The player's F-16 (the first vehicle of kind kF16).
     [[nodiscard]] sim::SimId player(const sim::World& world) const;

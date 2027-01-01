@@ -4,6 +4,7 @@
 #include <compare>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace viper::map {
@@ -12,6 +13,9 @@ struct Position {
     double lat_deg = 0.0;
     double lon_deg = 0.0;
 };
+
+// N 36°14.2'  W 115°02.1', as on the jet's displays.
+[[nodiscard]] std::string position_text(const Position& p);
 
 // On the map in degrees of longitude, to the east and south from 0 N 0 E; or in pixels, to the
 // right and down.

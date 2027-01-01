@@ -38,7 +38,7 @@
     <div class="logo"><div class="star"/><div class="name">VIPER</div></div>
     <div class="ribbons">
         <ribbon class="here"><div class="tile"><div class="icon air"/></div><div class="label">Fly</div></ribbon>
-        <ribbon data-if="has_map" data-event-click="choose('map')"><div class="tile"><div class="icon map"/></div><div class="label">Map</div></ribbon>
+        <ribbon data-if="has_map" data-event-click="choose('plan')"><div class="tile"><div class="icon map"/></div><div class="label">Plan</div></ribbon>
         <ribbon id="controls" data-event-click="choose('controls')"><div class="tile"><div class="icon controls"/></div><div class="label">Controls</div></ribbon>
     </div>
     <div class="foot"><entry data-event-click="choose('exit')"><div class="box"><div class="icon exit"/></div><span>Exit to desktop</span></entry></div>

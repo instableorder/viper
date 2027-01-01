@@ -1520,8 +1520,9 @@ int main(int argc, char** argv) {
         for (const viper::app::Departure& d : offered) {
             schedule.push_back(d.line);
         }
-        menu = std::make_unique<viper::app::Menu>(*screens->context(), o.data_dir,
-                                                  std::move(schedule), theatre_dir);
+        menu =
+            std::make_unique<viper::app::Menu>(*screens->context(), o.data_dir, std::move(schedule),
+                                               theatre_dir, start_of(o, environment.get()));
     }
     if (menu && !menu->ok()) {
         menu.reset();
@@ -1700,6 +1701,8 @@ int main(int argc, char** argv) {
                          std::format("{}:{:02}", flown / 60, flown % 60));
     };
     const viper::app::ScheduledFlight* flown = nullptr;  // null: none of the menu's
+    std::optional<viper::app::Departure> planned;        // the last one of the planner
+    const auto flies_the_plan = [&] { return planned && flown == &planned->line; };
     // After Flights::begin() and again().
     const auto after_start = [&](const sim::LoadResult& begun_now) {
         if (begun_now.ok) {
@@ -1716,7 +1719,11 @@ int main(int argc, char** argv) {
             frames_settled = 0;
         } else {
             VIPER_LOG_ERROR("app", "no start: {}", begun_now.error);
-            menu->show_main(begun_now.error);
+            if (flies_the_plan()) {
+                menu->show_planner(begun_now.error);
+            } else {
+                menu->show_main(begun_now.error);
+            }
         }
     };
     const auto choose = [&](viper::app::Menu::Choice choice) {
@@ -1735,14 +1742,29 @@ int main(int argc, char** argv) {
             case Choice::Again: after_start(flights->again()); break;
             case Choice::End:
                 flights->end();
-                menu->show_main();
+                if (flies_the_plan()) {
+                    menu->show_planner();
+                } else {
+                    menu->show_main();
+                }
                 break;
             case Choice::Controls: binding_screen->toggle(); break;
             case Choice::Exit: quit = true; break;
             case Choice::Map:
                 menu->show_map(viper::app::waypoints(flying->fight.route(world)));
                 break;
-            case Choice::Back: menu->leave_map(); break;
+            case Choice::Plan: menu->show_planner(); break;
+            case Choice::FlyPlan: {
+                const viper::app::Planner& planner = *menu->planner();
+                planned = viper::app::planned_flight(start_of(o, environment.get()), planner.plan(),
+                                                     planner.in_the_air_at(), environment.get());
+                VIPER_LOG_INFO("app", "planned flight: {}, {}", planned->line.mission,
+                               planned->line.place);
+                flown = &planned->line;
+                after_start(begin_flight(*flights, planned->start, o.data_dir, environment.get()));
+                break;
+            }
+            case Choice::Back: menu->go_back(); break;
         }
     };
     if (o.main_menu) {
@@ -2276,10 +2298,12 @@ int main(int argc, char** argv) {
             // Dear ImGui is in front of the menus, and the menus in front of the jet.
             const bool ui_wants = renderer->handle_event(ev);
             const bool in_menu = menu_open();
-            // A key that is held chooses once: it may already be on another screen. Alt+Enter is
-            // for the window. Where the mouse is, the menus always hear, for when one opens.
-            const bool chooses = ev.type != SDL_EVENT_KEY_DOWN ||
-                                 (!ev.key.repeat && (ev.key.mod & SDL_KMOD_ALT) == 0);
+            // A key that is held chooses once: it may already be on another screen. In a field it
+            // repeats. Alt+Enter is for the window. Where the mouse is, the menus always hear, for
+            // when one opens.
+            const bool chooses =
+                ev.type != SDL_EVENT_KEY_DOWN ||
+                ((!ev.key.repeat || (menu && menu->typing())) && (ev.key.mod & SDL_KMOD_ALT) == 0);
             if (screens && (ev.type == SDL_EVENT_MOUSE_MOTION ||
                             (in_menu && !ui_wants && !ui.console_open() && chooses))) {
                 screens->handle_event(ev);
@@ -2410,13 +2434,14 @@ int main(int argc, char** argv) {
         }
         if (menu) {
             choose(menu->take_choice());
-            if (menu->screen() == Screen::Map) {
+            if (menu->screen() == Screen::Map || menu->screen() == Screen::Planner) {
                 const std::optional<viper::map::Position> at = menu->under_mouse();
                 menu->show_position(at, at ? environment->elevation_msl(sim::degrees(at->lat_deg),
                                                                         sim::degrees(at->lon_deg))
                                            : 0.0);
             }
             menu->set_hidden(binding_screen->open());
+            menu->update();
             // When a menu comes to the front the keys are its own, not those of an open panel.
             const bool in_front = menu_open() && !binding_screen->open() && !ui.console_open();
             if (in_front && !menu_was_in_front) {

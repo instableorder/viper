@@ -1,7 +1,9 @@
 #include "departures.hpp"
 
+#include <viper/flight/route_check.hpp>
 #include <viper/fm/f16.hpp>
 #include <viper/map/projection.hpp>
+#include <viper/mission/timetable.hpp>
 #include <viper/sim/sun.hpp>
 #include <viper/sim/units.hpp>
 
@@ -29,28 +31,6 @@ void set_undulation(fight::Start& start, const terrain::EnvironmentService* grou
         start.geoid_undulation = ground->geoid_undulation(sim::degrees(start.spawn.lat_deg),
                                                           sim::degrees(start.spawn.lon_deg));
     }
-}
-
-// "2 Kestrel, 2 Tank370", or "Clean".
-std::string stores_text(const std::array<fm::Store, fm::kStations>& loadout) {
-    std::string text;
-    for (std::size_t k = 1; k < fm::kStoreKinds; ++k) {
-        const auto store = static_cast<fm::Store>(k);
-        const auto count = std::ranges::count(loadout, store);
-        if (count > 0) {
-            std::string name{fm::store_name(store)};
-            name.front() =
-                static_cast<char>(std::toupper(static_cast<unsigned char>(name.front())));
-            text += std::format("{}{} {}", text.empty() ? "" : ", ", count, name);
-        }
-    }
-    return text.empty() ? "Clean" : text;
-}
-
-// "310/20", or "Calm".
-std::string wind_text(const flight::Spawn& spawn) {
-    return spawn.wind_kt > 0.0 ? std::format("{:03.0f}/{:.0f}", spawn.wind_from_deg, spawn.wind_kt)
-                               : "Calm";
 }
 
 // So many nautical miles away in this direction. On a sphere: near enough for the map.
@@ -135,6 +115,32 @@ struct Words {
 };
 
 }  // namespace
+
+std::string stores_text(const std::array<fm::Store, fm::kStations>& loadout) {
+    std::string text;
+    for (std::size_t k = 1; k < fm::kStoreKinds; ++k) {
+        const auto store = static_cast<fm::Store>(k);
+        const auto count = std::ranges::count(loadout, store);
+        if (count > 0) {
+            std::string name{fm::store_name(store)};
+            name.front() =
+                static_cast<char>(std::toupper(static_cast<unsigned char>(name.front())));
+            text += std::format("{}{} {}", text.empty() ? "" : ", ", count, name);
+        }
+    }
+    return text.empty() ? "Clean" : text;
+}
+
+std::string wind_text(const flight::Spawn& spawn) {
+    return spawn.wind_kt > 0.0 ? std::format("{:03.0f}/{:.0f}", spawn.wind_from_deg, spawn.wind_kt)
+                               : "Calm";
+}
+
+map::Box part_around(const std::vector<ui::MapWaypoint>& route) {
+    ui::MapContent content;
+    content.route = route;
+    return part_with(content);
+}
 
 std::vector<ui::MapWaypoint> waypoints(const mission::Route& route) {
     using Kind = mission::Steerpoint::Kind;
@@ -236,6 +242,70 @@ std::vector<Departure> departures(const fight::Start& common, const fight::Setup
                                         "radar, close in and shoot.",
                                         bandit.range_nm, what_it_does(bandit.behaviour))}),
     };
+}
+
+mission::Plan first_plan(const fight::Start& common) {
+    if (!common.route.empty()) {
+        return {common.route};
+    }
+    constexpr double kFieldElevation = 1870.0;  // feet
+    fight::Start start;
+    begin_on_the_runway(start, nullptr);
+    mission::Steerpoint nellis;
+    nellis.lat_deg = std::round(start.spawn.lat_deg * 1e4) / 1e4;
+    nellis.lon_deg = std::round(start.spawn.lon_deg * 1e4) / 1e4;
+    nellis.altitude_ft = kFieldElevation;
+    nellis.name = "NELLIS";
+    return {{nellis}};
+}
+
+Departure planned_flight(const fight::Start& common, const mission::Plan& plan,
+                         const std::optional<std::size_t>& at,
+                         const terrain::EnvironmentService* ground) {
+    const mission::Route& route = plan.route;
+    fight::Start start = common;
+    start.bandit.reset();
+    start.route = route;
+    begin_on_the_runway(start, ground);
+    std::string place = "Runway 03L";
+    const double take_off = flight::seconds_of_day(start.spawn);
+    double begins = 0.0;  // after the take-off
+    if (at && *at > 0 && *at < route.size()) {
+        const std::size_t i = *at;
+        const mission::Timetable table = mission::timetable(route, take_off);
+        const mission::Leg& leg = table.legs[std::min(i, table.legs.size() - 1)];
+        const mission::Steerpoint& s = route[i];
+        // Something the jet can hold, and clear of the ground, whatever the plan says.
+        constexpr double kSlowest = 250.0;  // knots, both
+        constexpr double kFastest = 600.0;
+        constexpr double kClear = 1000.0;  // feet
+        const double head_wind =
+            start.spawn.wind_kt *
+            std::cos((start.spawn.wind_from_deg - leg.way.course_deg) * kDegree);
+        const double below =
+            ground != nullptr
+                ? ground->elevation_msl(sim::degrees(s.lat_deg), sim::degrees(s.lon_deg)) / kFoot
+                : 0.0;
+        begin_in_the_air(
+            start,
+            {s.lat_deg, s.lon_deg, std::max(s.altitude_ft, below + kClear), leg.way.course_deg,
+             std::clamp(leg.speed_kt + head_wind, kSlowest, kFastest)},
+            ground);
+        begins = table.legs[i - 1].arrival_s;
+        start.spawn.epoch_days += begins / 86'400.0;
+        start.steerpoint = static_cast<int>(std::min(i + 2, route.size()));
+        place = std::format("In the air at {}{}{}", i + 1, s.name.empty() ? "" : " ", s.name);
+    }
+    ScheduledFlight line;
+    line.icon = start.steerpoint ? "air" : "runway";
+    line.time = mission::clock_text(take_off + begins).substr(0, 5);
+    line.callsign = "Your plan";
+    line.mission = std::format("{} steerpoint{}", route.size(), route.size() == 1 ? "" : "s");
+    line.place = std::move(place);
+    line.detail = line.time + " Z";
+    line.stores = stores_text(start.spawn.loadout);
+    line.wind = wind_text(start.spawn);
+    return {std::move(line), std::move(start)};
 }
 
 }  // namespace viper::app

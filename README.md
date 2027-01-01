@@ -103,6 +103,11 @@ that is (`--no-eye-mask` turns this off, to compare). Your head sits at the
 F-16's design eye when the app starts; keypad <kbd>5</kbd> recentres. Without
 a runtime or headset it says so and runs on the flat screen.
 
+Missions: *Plan* in the main menu opens the mission planner. A click on the map adds a steerpoint after the selected one; drag it to
+move it. In the table, click a value and type another one: altitude, speed, or a time to be there. Without a speed or a time of its own, a
+leg gets one that fits. Legs the jet cannot fly are red. *Fly* begins on the runway or in the air at the selected steerpoint, and *End
+flight* leads back to the plan. Keys: arrows select, <kbd>Enter</kbd> types, <kbd>Tab</kbd> goes on, <kbd>Ins</kbd> and <kbd>Del</kbd>, <kbd>Ctrl</kbd>+<kbd>Z</kbd> and <kbd>Ctrl</kbd>+<kbd>Y</kbd>.
+
 Menus: without options, the game begins in the main menu. Options such as `--wind`, `--weather`, `--utc` or `--loadout`
 hold for the flights it offers; `--fly`, `--air`, `--fight`, `--load`, `--record` and `--acmi` fly at once. In flight,
 <kbd>Esc</kbd> pauses: resume, controls, start again, the map, or end the flight and go back to the main menu. The mouse works them, and

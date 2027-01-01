@@ -15,11 +15,15 @@ namespace {
 
 constexpr char kModel[] = "menu";  // <body data-model="menu">
 
-constexpr std::array<const char*, 5> kDocuments{nullptr, "main_menu.rml", "pause.rml", "cover.rml",
-                                                "map.rml"};
+constexpr std::array<const char*, 6> kDocuments{nullptr,     "main_menu.rml", "pause.rml",
+                                                "cover.rml", "map.rml",       "planner.rml"};
+
+bool needs_map(Menu::Screen screen) {
+    return screen == Menu::Screen::Map || screen == Menu::Screen::Planner;
+}
 
 // choose('fly') in a screen.
-constexpr std::array<std::pair<std::string_view, Menu::Choice>, 8> kChoices{{
+constexpr std::array<std::pair<std::string_view, Menu::Choice>, 10> kChoices{{
     {"fly", Menu::Choice::Fly},
     {"resume", Menu::Choice::Resume},
     {"again", Menu::Choice::Again},
@@ -27,20 +31,16 @@ constexpr std::array<std::pair<std::string_view, Menu::Choice>, 8> kChoices{{
     {"controls", Menu::Choice::Controls},
     {"exit", Menu::Choice::Exit},
     {"map", Menu::Choice::Map},
+    {"plan", Menu::Choice::Plan},
+    {"fly-plan", Menu::Choice::FlyPlan},
     {"back", Menu::Choice::Back},
 }};
-
-// N 36 deg 14.2', as on the jet's displays.
-std::string angle_text(double degrees, char positive, char negative) {
-    const auto tenths = std::lround(std::abs(degrees) * 600.0);
-    return std::format("{} {}\u00b0{:02}.{}'", degrees < 0.0 ? negative : positive, tenths / 600,
-                       tenths % 600 / 10, tenths % 10);
-}
 
 }  // namespace
 
 Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
-           std::vector<ScheduledFlight> schedule, const std::filesystem::path& theatre)
+           std::vector<ScheduledFlight> schedule, const std::filesystem::path& theatre,
+           const fight::Start& common)
     : context_(context),
       folder_(data / "ui"),
       schedule_(std::move(schedule)),
@@ -79,18 +79,15 @@ Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
         });
     model.BindEventCallback(
         "choose", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& what) {
-            const auto name = what.at(0).Get<Rml::String>();
-            choice_ = Choice::None;
-            for (const auto& [said, choice] : kChoices) {
-                if (said == name) {
-                    choice_ = choice;
-                }
-            }
+            choose(what.at(0).Get<Rml::String>());
         });
     model.BindEventCallback(
         "key", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& pressed) {
             key(pressed.at(0).Get<int>());
         });
+    if (has_map_) {
+        planner_.emplace(context_, data, common, [this](std::string_view name) { choose(name); });
+    }
     load();
 }
 
@@ -99,15 +96,26 @@ Menu::~Menu() {
     context_.RemoveDataModel(kModel);
 }
 
+void Menu::choose(std::string_view name) {
+    choice_ = Choice::None;
+    for (const auto& [said, choice] : kChoices) {
+        if (said == name) {
+            choice_ = choice;
+        }
+    }
+}
+
 void Menu::load() {
     for (std::size_t i = 0; i < documents_.size(); ++i) {
-        const bool map = static_cast<Screen>(i) == Screen::Map;
-        if (kDocuments[i] != nullptr && (has_map_ || !map)) {
+        if (kDocuments[i] != nullptr && (has_map_ || !needs_map(static_cast<Screen>(i)))) {
             documents_[i] = context_.LoadDocument((folder_ / kDocuments[i]).string());
         }
     }
     if (!ok()) {
         VIPER_LOG_ERROR("ui", "cannot load the menus from {}", folder_.string());
+    }
+    if (planner_) {
+        planner_->attach(documents_[static_cast<std::size_t>(Screen::Planner)]);
     }
     context_.Update();  // fills in the schedule's lines, so that one can be focused
     show_selected_on_map();
@@ -124,6 +132,9 @@ void Menu::show_selected_on_map() {
 }
 
 void Menu::unload() {
+    if (planner_) {
+        planner_->attach(nullptr);
+    }
     for (Rml::ElementDocument*& d : documents_) {
         if (d != nullptr) {
             d->Close();
@@ -141,7 +152,7 @@ void Menu::reload() {
 }
 
 bool Menu::ok() const noexcept {
-    const int without = has_map_ ? 1 : 2;  // Screen::None has none
+    const int without = has_map_ ? 1 : 3;  // Screen::None has none
     return std::ranges::count(documents_, nullptr) == without;
 }
 
@@ -182,14 +193,29 @@ void Menu::show_map(std::vector<viper::ui::MapWaypoint> route) {
     }
 }
 
-void Menu::leave_map() {
+void Menu::show_planner(std::string problem) {
+    if (planner_) {
+        open(Screen::Planner);
+        planner_->opened(std::move(problem));
+    }
+}
+
+void Menu::go_back() {
     if (screen_ == Screen::Map) {
         open(below_map_);
+    } else if (screen_ == Screen::Planner) {
+        show_main();
+    }
+}
+
+void Menu::update() {
+    if (screen_ == Screen::Planner && !hidden_) {
+        planner_->update();
     }
 }
 
 std::optional<viper::map::Position> Menu::under_mouse() const {
-    if (screen_ != Screen::Map) {
+    if (!needs_map(screen_)) {
         return std::nullopt;
     }
     const auto* const map =
@@ -198,11 +224,15 @@ std::optional<viper::map::Position> Menu::under_mouse() const {
 }
 
 void Menu::show_position(std::optional<viper::map::Position> at, double elevation_m) {
+    if (screen_ == Screen::Planner) {
+        planner_->show_cursor(at, elevation_m);
+        return;
+    }
     std::string position;
     std::string elevation;
     if (at) {
         constexpr double kFeet = 1.0 / 0.3048;
-        position = angle_text(at->lat_deg, 'N', 'S') + "  " + angle_text(at->lon_deg, 'E', 'W');
+        position = viper::map::position_text(*at);
         elevation = std::format("{}", std::lround(elevation_m * kFeet));
     }
     if (position != position_ || elevation != elevation_) {

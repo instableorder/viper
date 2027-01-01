@@ -21,5 +21,8 @@
     icon-again: 480px 212px 56px 56px;
     icon-end: 540px 212px 56px 56px;
     icon-back: 0px 272px 56px 56px;
-    solid: 64px 276px 8px 8px;
+    stpt-turn: 60px 272px 36px 36px;
+    stpt-initial: 100px 272px 36px 36px;
+    stpt-target: 140px 272px 36px 36px;
+    solid: 184px 276px 8px 8px;
 }

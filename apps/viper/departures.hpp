@@ -5,11 +5,16 @@
 
 #include <viper/fight/fight.hpp>
 #include <viper/fight/flight_world.hpp>
+#include <viper/map/projection.hpp>
+#include <viper/mission/plan.hpp>
 #include <viper/mission/route.hpp>
 #include <viper/terrain/service.hpp>
 #include <viper/ui/map_element.hpp>
 
 #include <array>
+#include <cstddef>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace viper::app {
@@ -30,6 +35,13 @@ void begin_on_the_runway(fight::Start& start, const terrain::EnvironmentService*
 // A route as the maps show it: "1", "8 IP", "9 TGT".
 [[nodiscard]] std::vector<ui::MapWaypoint> waypoints(const mission::Route& route);
 
+// The part of the map that has all of these on it, and Nellis, with some room around them.
+[[nodiscard]] map::Box part_around(const std::vector<ui::MapWaypoint>& route);
+
+// "2 Kestrel, 2 Tank370", or "Clean"; "310/20", or "Calm".
+[[nodiscard]] std::string stores_text(const std::array<fm::Store, fm::kStations>& loadout);
+[[nodiscard]] std::string wind_text(const flight::Spawn& spawn);
+
 struct Departure {
     ScheduledFlight line;
     fight::Start start;
@@ -41,5 +53,14 @@ struct Departure {
 [[nodiscard]] std::vector<Departure> departures(const fight::Start& common,
                                                 const fight::Setup& bandit,
                                                 const terrain::EnvironmentService* ground);
+
+// What the planner begins with: the route of `common`, or Nellis alone.
+[[nodiscard]] mission::Plan first_plan(const fight::Start& common);
+
+// The flight of a plan; the rest as `common` has it. It begins on the runway, or in the air at
+// steerpoint `at`, counted from 0, when the plan has one there, flying to the next one.
+[[nodiscard]] Departure planned_flight(const fight::Start& common, const mission::Plan& plan,
+                                       const std::optional<std::size_t>& at,
+                                       const terrain::EnvironmentService* ground);
 
 }  // namespace viper::app
