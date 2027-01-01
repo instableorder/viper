@@ -445,7 +445,8 @@ VIPER_TEST("planner: a plan is saved under a name, and loaded again as it was") 
     std::filesystem::remove_all(plans);
     {
         Desk desk{kSmall, with_route(example()), plans};
-        const auto plan = [&desk]() -> const mission::Plan& { return desk.menu.planner()->plan(); };
+        // A copy: it changes.
+        const auto plan = [&desk]() -> mission::Plan { return desk.menu.planner()->plan(); };
         const auto save_as = [&desk](const char* name) {
             desk.click(desk.middle_of(".top key", 1));
             desk.settle();
