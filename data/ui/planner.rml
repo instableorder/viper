@@ -21,10 +21,39 @@
         .edit { tab-index: auto; nav: auto; cursor: pointer; }
         .edit .value { text-decoration: underline; }
         .edit:hover, .edit:focus-visible { background-color: var(--ink); }
-        #stores { font-family: Barlow; font-weight: 600; font-size: 17dp; letter-spacing: 0.4dp; }
+        .band .f.last { flex: 1 1 0; min-width: 0; }
+        #stores { overflow: hidden; text-overflow: ellipsis; font-family: Barlow; font-weight: 600; font-size: 17dp; letter-spacing: 0.4dp; }
 
         #choices { position: absolute; left: 20dp; right: 20dp; top: 122dp; max-height: 420dp; overflow: hidden auto; padding: 8dp; background-color: var(--night); border: 1.5dp var(--night-line); }
         #choices key { margin-bottom: 4dp; text-align: left; text-transform: none; nav: vertical; }
+
+        /* The stores: a line for each kind, a column for each station. */
+        #loadout { position: absolute; left: 20dp; right: 20dp; top: 122dp; padding: 10dp 12dp 12dp 12dp; background-color: var(--night); border: 1.5dp var(--night-line); }
+        #loadout .row { display: flex; align-items: center; height: 38dp; }
+        #loadout .store { width: 108dp; white-space: nowrap; font-weight: 600; font-size: 17dp; color: var(--paper-high); }
+        #loadout .n { flex: 1; text-align: center; font-family: B612; font-size: 16dp; color: var(--night-line); }
+        #loadout .wings { height: 24dp; }
+        #loadout .wings .fill { flex: 1; }
+        #loadout .note { margin-top: 8dp; line-height: 21dp; }
+        .slot { flex: 1; height: 30dp; margin: 0 2dp; box-sizing: border-box; border: 1dp #00000000; }
+        .slot .mark { width: 4dp; height: 4dp; margin: 12dp auto 0 auto; background-color: var(--night-soft); }
+        .slot.possible { border-color: var(--night-soft); tab-index: auto; nav: auto; cursor: pointer; }
+        .slot.possible .mark { display: none; }
+        .slot.on { background-color: var(--go); border-color: var(--go); }
+        .slot.on .mark { display: block; width: 12dp; height: 12dp; margin-top: 8dp; background-color: var(--night); }
+        .slot.possible:hover, .slot.possible:focus-visible { border-color: var(--bright); }
+
+        /* The menu of the right button. Out of sight until it has its place. */
+        #actions { position: absolute; left: 0; top: 0; visibility: hidden; padding: 6dp 0; background-color: var(--night); border: 1.5dp var(--night-line); }
+        #actions.placed { visibility: visible; }
+        item { display: block; tab-index: auto; nav: vertical; cursor: pointer; }
+        item .apart { height: 1.5dp; margin: 5dp 0; background-color: var(--night-soft); }
+        item .in { display: flex; align-items: center; height: 30dp; padding: 0 22dp 0 12dp; }
+        item .sign { width: 18dp; height: 18dp; margin-right: 10dp; image-color: var(--night-text); }
+        item .text { white-space: nowrap; font-weight: 600; font-size: 17dp; color: var(--paper-high); }
+        item .in.on .text { color: var(--go); }
+        item .in.on .sign { image-color: var(--go); }
+        item:hover .in, item:focus-visible .in { background-color: var(--ink); }
 
         /* The table: every steerpoint a line. What one has set is outlined. */
         #lines { flex: 0 1 auto; min-height: 90dp; margin: 0 -20dp; overflow: hidden auto; }
@@ -110,7 +139,7 @@
             <div class="f"><div class="name">Date</div><div class="value">{{date}}</div></div>
             <div class="f edit" data-event-click="edit_flight('takeoff')"><div class="name">Take-off</div><div id="takeoff" class="value left">{{takeoff}}</div></div>
             <div class="f edit" data-event-click="edit_flight('wind')"><div class="name">Wind</div><div id="wind" class="value left">{{wind}}</div></div>
-            <div class="f edit" data-event-click="choose_stores()"><div class="name">Stores</div><div id="stores" class="value">{{stores}}</div></div>
+            <div class="f edit last" data-event-click="choose_stores()"><div class="name">Stores</div><div id="stores" class="value">{{stores}}</div></div>
         </div>
         <div class="line head"><div class="sign"/><div class="number">#</div><div class="who">STPT</div><div class="alt">ALT FT</div><div class="speed">KT</div><div class="course">HDG</div><div class="miles">NM</div><div class="time">TOS Z</div></div>
         <div id="lines">
@@ -141,8 +170,17 @@
             <key class="quiet" data-class-on="in_the_air" data-class-off="selected == 0" data-event-click="start_in_the_air(true)">In the air at {{selected_number}}</key>
         </div>
         <key id="fly" data-event-click="choose('fly-plan')">Fly</key>
+        <div id="loadout" data-if="choosing_stores">
+            <div class="row"><div class="store"/><div class="n">1</div><div class="n">2</div><div class="n">3</div><div class="n">4</div><div class="n">5</div><div class="n">6</div><div class="n">7</div><div class="n">8</div><div class="n">9</div></div>
+            <div class="row" data-for="store, r : store_rows"><div class="store">{{store.name}}</div><div class="slot" data-for="slot, k : store.slots" data-class-possible="slot.possible" data-class-on="slot.on" data-event-click="hang(r, k)"><div class="mark"/></div></div>
+            <div class="row wings"><div class="store"/><div class="name">Left wing</div><div class="fill"/><div class="name">Right wing</div></div>
+            <p class="note">A click hangs one store on a station, or takes it off. Merlin does not launch yet.</p>
+            <div class="keys"><key class="quiet" data-event-click="no_stores()">All off</key><key class="quiet" data-event-click="stores_done()">Done</key></div>
+        </div>
         <div id="choices" data-if="choices.size > 0"><key class="quiet" data-for="choice : choices" data-class-on="it_index == chosen" data-event-click="pick(it_index)">{{choice}}</key></div>
         <input id="field" type="text"/>
     </div>
+
+    <div id="actions" data-if="actions.size > 0"><item data-for="action : actions" data-event-click="act(it_index)"><div class="apart" data-if="action.apart"/><div class="in" data-class-on="action.on"><div data-attr-class="'sign ' + action.sign"/><div class="text">{{action.text}}</div></div></item></div>
 </body>
 </rml>

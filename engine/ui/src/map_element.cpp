@@ -47,7 +47,8 @@ constexpr double kSameSign = 10.0;   // closer together they have one label
 constexpr double kLetter = 9.5;      // wide
 constexpr double kLine = 16.0;       // high
 constexpr double kSignReach = 13.0;  // for the mouse
-constexpr double kHold = 4.0;        // so far the mouse may slip in a click
+constexpr double kLegReach = 7.0;
+constexpr double kHold = 4.0;  // so far the mouse may slip in a click
 
 constexpr std::array kEvents{Rml::EventId::Mousemove,   Rml::EventId::Mouseout,
                              Rml::EventId::Mousedown,   Rml::EventId::Click,
@@ -135,11 +136,23 @@ void MapElement::ProcessEvent(Rml::Event& event) {
         Rml::Vector2f{event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)} -
         GetAbsoluteOffset(Rml::BoxArea::Content));
     switch (event.GetId()) {
-        case Rml::EventId::Mousemove: mouse_ = mouse; break;
+        case Rml::EventId::Mousemove:
+            mouse_ = mouse;
+            SetClass("over", listener_ != nullptr && (waypoint_at(mouse) || leg_at(mouse)));
+            break;
         case Rml::EventId::Mouseout: mouse_.reset(); break;
         case Rml::EventId::Mousedown:
+            mouse_ = mouse;
             if (event.GetParameter("button", 0) == 0) {
                 mouse_pressed(mouse);
+            } else if (event.GetParameter("button", 0) == 1 && listener_ != nullptr) {
+                const std::optional<map::Position> at = under_mouse();
+                if (at) {
+                    MapSpot spot =
+                        leg_at(mouse).value_or(MapSpot{.at = *at, .waypoint = {}, .leg = {}});
+                    spot.waypoint = waypoint_at(mouse);
+                    listener_->menu_wanted(spot);
+                }
             }
             break;
         case Rml::EventId::Drag: mouse_dragged(mouse); break;
@@ -148,14 +161,7 @@ void MapElement::ProcessEvent(Rml::Event& event) {
                 listener_->waypoint_dropped();
             }
             break;
-        case Rml::EventId::Click:
-            if (listener_ != nullptr && !grabbed_ && !dragging_) {
-                const std::optional<map::Position> at = under_mouse();
-                if (at) {
-                    listener_->ground_clicked(*at);
-                }
-            }
-            break;
+        case Rml::EventId::Click: mouse_clicked(); break;
         case Rml::EventId::Mousescroll:
             view_.zoom(std::pow(kWheelZoom, -event.GetParameter("wheel_delta_y", 0.0)), mouse);
             event.StopPropagation();
@@ -171,10 +177,29 @@ void MapElement::ProcessEvent(Rml::Event& event) {
 
 void MapElement::mouse_pressed(map::Point mouse) {
     pressed_at_ = dragged_from_ = mouse;
+    pressed_ = true;
     dragging_ = false;
+    pulled_.reset();
     grabbed_ = listener_ != nullptr ? waypoint_at(mouse) : std::nullopt;
     if (grabbed_) {
         listener_->waypoint_pressed(*grabbed_);
+    } else if (listener_ != nullptr) {
+        pulled_ = leg_at(mouse);
+    }
+}
+
+void MapElement::mouse_clicked() {
+    const bool meant = std::exchange(pressed_, false) && !grabbed_ && !dragging_;
+    const std::optional<map::Position> at = under_mouse();
+    if (!meant || listener_ == nullptr || !at) {
+        return;
+    }
+    if (pulled_ && pulled_->leg) {
+        if (listener_->leg_pulled(*pulled_->leg, pulled_->at)) {
+            listener_->waypoint_dropped();
+        }
+    } else {
+        listener_->ground_clicked(*at);
     }
 }
 
@@ -183,6 +208,12 @@ void MapElement::mouse_dragged(map::Point mouse) {
     dragging_ = dragging_ || slipped > kHold * dp();
     if (!dragging_) {
         return;
+    }
+    if (pulled_ && pulled_->leg && listener_ != nullptr) {
+        if (listener_->leg_pulled(*pulled_->leg, pulled_->at)) {
+            grabbed_ = *pulled_->leg + 1;
+        }
+        pulled_.reset();
     }
     if (grabbed_ && listener_ != nullptr) {
         const map::Box& box = relief_.box();
@@ -203,6 +234,31 @@ std::optional<std::size_t> MapElement::waypoint_at(map::Point mouse) const {
         const bool there = std::hypot(at.x - mouse.x, at.y - mouse.y) < kSignReach * dp();
         if (there && !(found && content_.route[*found].selected)) {
             found = i;
+        }
+    }
+    return found;
+}
+
+// The nearest one. Not where a steerpoint is.
+std::optional<MapSpot> MapElement::leg_at(map::Point mouse) const {
+    std::optional<MapSpot> found;
+    double nearest = kLegReach * dp();
+    for (std::size_t i = 0; i + 1 < content_.route.size() && !waypoint_at(mouse); ++i) {
+        const map::Point a = view_.pixel(content_.route[i].at);
+        const map::Point b = view_.pixel(content_.route[i + 1].at);
+        const double dx = b.x - a.x;
+        const double dy = b.y - a.y;
+        const double length = dx * dx + dy * dy;
+        if (length <= 0.0) {
+            continue;
+        }
+        const double share =
+            std::clamp(((mouse.x - a.x) * dx + (mouse.y - a.y) * dy) / length, 0.0, 1.0);
+        const map::Point on{a.x + dx * share, a.y + dy * share};
+        const double away = std::hypot(on.x - mouse.x, on.y - mouse.y);
+        if (away < nearest) {
+            nearest = away;
+            found = MapSpot{.at = view_.position(on), .waypoint = {}, .leg = i};
         }
     }
     return found;

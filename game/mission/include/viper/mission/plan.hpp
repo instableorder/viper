@@ -35,6 +35,9 @@ public:
     // A new steerpoint after the selected one, as high as that; it becomes the selected one.
     // False if there are as many as there can be.
     bool insert(const Place& at);
+    // Between steerpoint i and the next one: as high as the way is there, and as fast. Until
+    // drop(), moving it belongs to the same change.
+    bool insert_between(std::size_t i, const Place& at);
     // At the end: back at the first one, slow enough to land.
     bool insert_landing();
     // The selected one; the one before it is selected then.

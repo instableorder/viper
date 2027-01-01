@@ -160,3 +160,28 @@ VIPER_TEST("plan: whatever one does, the file can hold it, and undo leads back")
         }
     }
 }
+
+VIPER_TEST("plan: a steerpoint between two others leaves the way as it was") {
+    PlanEditor e{at_nellis()};
+    CHECK(!e.insert_between(0, {36.5, -115.0}));  // there is no next one
+    CHECK(e.insert({36.8274, -115.046}));
+    CHECK(e.change("alt", "13870").empty() && e.change("speed", "450").empty());
+    CHECK(e.insert({37.0, -116.0}));
+    CHECK(e.insert_between(0, {36.5274, -115.046}));
+    CHECK(e.selected() == 1 && e.plan().route.size() == 4);
+    CHECK(e.steerpoint().altitude_ft == 7'900.0);  // halfway up
+    CHECK(e.steerpoint().speed_kt == 450.0);
+    const Plan placed = e.plan();
+    // Pulled out of the line in one go: one change.
+    CHECK(e.undo() && e.plan().route.size() == 3);
+    CHECK(e.insert_between(0, {36.5274, -115.046}));
+    CHECK(e.plan() == placed);
+    CHECK(e.move(1, {36.6, -115.5}) && e.move(1, {36.6, -115.6}));
+    e.drop();
+    CHECK(e.undo() && e.plan().route.size() == 3);
+    // After a click it is another one.
+    CHECK(e.insert_between(0, {36.5274, -115.046}));
+    e.drop();
+    CHECK(e.move(1, {36.6, -115.5}));
+    CHECK(e.undo() && e.plan() == placed);
+}
