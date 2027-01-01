@@ -68,20 +68,11 @@ Fight::Fight(sim::World& world, flight::Flight& flight, const std::filesystem::p
 
 Fight::~Fight() = default;
 
-sim::SimId Fight::player(const sim::World& world) const {
-    for (const sim::VehicleState& v : flight_.vehicles().states(world)) {
-        if (v.kind == flight::kind::kF16) {
-            return v.id;
-        }
-    }
-    return {};
-}
-
 bool Fight::populate(sim::World& world, const std::optional<Setup>& bandit,
                      const mission::Route& route, std::optional<int> steerpoint) {
     std::optional<sim::VehicleState> jet;
     for (const sim::VehicleState& v : flight_.vehicles().states(world)) {
-        if (v.kind == flight::kind::kF16) {
+        if (v.id == flight_.player()) {
             jet = v;
             break;
         }
@@ -130,7 +121,7 @@ mission::Route Fight::route(const sim::World& world) const {
 }
 
 flight::AcmiRadar Fight::acmi_radar(const sim::World& world) const {
-    const sim::SimId jet = player(world);
+    const sim::SimId jet = flight_.player();
     const avionics::RadarView v = radar_->view(world, jet);
     flight::AcmiRadar a;
     a.mode = static_cast<int>(v.mode);

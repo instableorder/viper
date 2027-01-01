@@ -34,6 +34,8 @@
 //     --fight               with --world flight: with an AI bandit ahead
 //     --bandit RANGE,ALTITUDE[,BEHAVIOUR]  with --fight: its place and behaviour, as viper
 //                           --bandit
+//     --wingman [N]         with --world flight and --altitude: N AI pilots beside the jet, as
+//                           viper --wingman
 //     --route FILE          with --world flight: load a route (viper/mission/route.hpp) into
 //                           the jet
 //     --check-route FILE    print the legs of a route (viper/mission/route.hpp) and whether the
@@ -125,6 +127,7 @@ struct Options {
     std::vector<std::pair<viper::fm::Store, std::string>> store_weapons;
     bool fight = false;
     fight::Setup bandit;
+    int wingmen = 0;
     viper::mission::Route route;
     bool check_route = false;
     std::string acmi;
@@ -237,6 +240,12 @@ std::optional<Options> parse_args(int argc, char** argv) {
             const std::optional<fight::Setup> bandit = fight::parse_bandit(value());
             ok = bandit.has_value();
             o.bandit = bandit.value_or(o.bandit);
+        } else if (a == "--wingman") {
+            o.wingmen = 1;
+            if (i + 1 < argc && parse_number(std::string_view{argv[i + 1]}, o.wingmen)) {
+                ++i;
+            }
+            ok = o.wingmen >= 1 && o.wingmen <= fight::kMostWingmen;
         } else if (a == "--route" || a == "--check-route") {
             std::string error;
             const auto plan = viper::mission::load_plan(value(), error);
@@ -348,6 +357,7 @@ fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService
     if (o.fight) {
         start.bandit = o.bandit;
     }
+    start.wingmen = o.wingmen;
     return start;
 }
 

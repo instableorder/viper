@@ -16,6 +16,7 @@ inline constexpr sim::ComponentId kPilotControls = 16;
 inline constexpr sim::ComponentId kFmState = 17;
 inline constexpr sim::ComponentId kStoresControl = 18;
 inline constexpr sim::ComponentId kDispenser = 19;
+inline constexpr sim::ComponentId kManoeuvre = 20;
 // world 24-31
 inline constexpr sim::ComponentId kKinematics = 24;
 inline constexpr sim::ComponentId kSignature = 25;
@@ -41,9 +42,10 @@ inline constexpr sim::ComponentId kSite = 44;
 // avionics 48-51 (the track table is the engine's, id 1)
 inline constexpr sim::ComponentId kRadarState = 48;
 inline constexpr sim::ComponentId kNavigation = 49;
-// ai 52-55 (the L1 bandit, flight/bandit.hpp)
+// ai 52-55 (the L1 bandit, flight/bandit.hpp; the pilots, ai/pilot.hpp)
 inline constexpr sim::ComponentId kBandit = 52;
 inline constexpr sim::ComponentId kBanditAi = 53;
+inline constexpr sim::ComponentId kPilot = 54;
 }  // namespace component
 
 // Game command types are kFirstGameCommand plus an offset. Flight owns

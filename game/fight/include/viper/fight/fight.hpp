@@ -51,8 +51,8 @@ public:
     bool populate(sim::World& world, const std::optional<Setup>& bandit = std::nullopt,
                   const mission::Route& route = {}, std::optional<int> steerpoint = {});
 
-    // The player's F-16 (the first vehicle of kind kF16).
-    [[nodiscard]] sim::SimId player(const sim::World& world) const;
+    // The player's F-16; invalid in a world without one.
+    [[nodiscard]] sim::SimId player(const sim::World&) const { return flight_.player(); }
 
     // The steerpoint the player is guided to; nullopt without a route.
     [[nodiscard]] std::optional<avionics::Destination> destination(const sim::World& world) const;

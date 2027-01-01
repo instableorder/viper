@@ -6,6 +6,7 @@
 // and Session::load_snapshot() loads it into the one that runs.
 #pragma once
 
+#include <viper/ai/pilot.hpp>
 #include <viper/fight/fight.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/session/session.hpp>
@@ -29,6 +30,7 @@ struct FlightWorld {
 
     session::Session session;
     Fight fight;  // after the session has the ground: the radar keeps its address
+    ai::Pilots pilots;
 };
 
 struct Start {
@@ -38,11 +40,16 @@ struct Start {
     // of it.
     double geoid_undulation = 0.0;
     std::optional<Setup> bandit;
+    // AI pilots with the same jet, fuel and stores, each 300 m to the right of the one before and
+    // 150 m behind, the first beside the player. Only with a start in the air: on the runway
+    // there are none, until they can take off.
+    int wingmen = 0;
     mission::Route route;  // loaded into the jet; may be empty
     // The steerpoint one is guided to at first, from 1. Nullopt: the first one, or on the ground,
     // where one stands at that already, the second.
     std::optional<int> steerpoint;
 };
+inline constexpr int kMostWingmen = 3;
 
 // The state a flight begins with, as a snapshot. The rest as for FlightWorld,
 // which the same arguments set up. It asks the ground, so nothing else may do so

@@ -3,6 +3,7 @@ add_executable(viper_unit_tests
   unit/test_main.cpp
   unit/test_acmi.cpp
   unit/test_acceptance.cpp
+  unit/test_ai.cpp
   unit/test_asset.cpp
   unit/test_audio.cpp
   unit/test_bench.cpp
@@ -360,6 +361,13 @@ add_test(NAME headless_flight_terrain_acmi
   COMMAND viper_headless --world flight --theatre ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test
           --seconds 5 --acmi ${CMAKE_BINARY_DIR}/flight-test.acmi)
 
+# AI pilots fly the F-16 without a window: numbers, checks and a Tacview file.
+add_executable(viper_ai_bench ai/ai_bench.cpp)
+target_link_libraries(viper_ai_bench PRIVATE viper::fight viper::ai viper::flight viper::sim)
+target_compile_definitions(viper_ai_bench PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_ai_bench)
+add_test(NAME ai_bench COMMAND viper_ai_bench)
+
 # The cockpit sound rendered offline (plan B): the scripted demo, and a short
 # flight world run with its sound written to a WAV file.
 add_test(NAME headless_sound_demo
@@ -418,6 +426,17 @@ add_test(NAME headless_fight_load
 set_tests_properties(headless_fight_load PROPERTIES
   FIXTURES_REQUIRED fight_recording
   PASS_REGULAR_EXPRESSION "flight world: [^\n]*tick 1200(.|\n)*done: tick 1600")
+
+# The same with wingmen: only the files bring them.
+add_test(NAME headless_wingman_record
+  COMMAND viper_headless --world flight --no-terrain --altitude 6096 --tas 206 --wingman 2 --fight
+          --seconds 6 --record ${CMAKE_BINARY_DIR}/wingman.vrec --acmi ${CMAKE_BINARY_DIR}/wingman.acmi)
+set_tests_properties(headless_wingman_record PROPERTIES FIXTURES_SETUP wingman_recording)
+add_test(NAME headless_wingman_replay
+  COMMAND viper_headless --world flight --no-terrain --replay ${CMAKE_BINARY_DIR}/wingman.vrec)
+set_tests_properties(headless_wingman_replay PROPERTIES
+  FIXTURES_REQUIRED wingman_recording
+  PASS_REGULAR_EXPRESSION "OK: ticks 0 to 2400, [0-9]+ hashes checked")
 
 # The example route can be flown; with an earlier time over the target it cannot.
 add_test(NAME headless_check_route
