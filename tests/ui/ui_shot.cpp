@@ -171,7 +171,8 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     viper::fight::Start common;
     common.route = route;
     common.spawn.loadout[1] = common.spawn.loadout[7] = viper::fm::Store::kKestrel;
-    viper::app::Menu menu{context, data, schedule, theatre, common};
+    // Only to look at: nothing is saved here.
+    viper::app::Menu menu{context, data, schedule, theatre, common, data / "routes"};
     menu.show_main();
     camera.shoot("main_menu");
     press(context, Rml::Input::KI_DOWN);

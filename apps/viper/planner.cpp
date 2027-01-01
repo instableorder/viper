@@ -2,6 +2,7 @@
 
 #include "departures.hpp"
 
+#include <viper/core/log.hpp>
 #include <viper/flight/route_check.hpp>
 #include <viper/fm/f16_stores.hpp>
 #include <viper/mission/timetable.hpp>
@@ -14,8 +15,10 @@
 #include <cctype>
 #include <cmath>
 #include <format>
+#include <fstream>
 #include <numbers>
 #include <numeric>
+#include <system_error>
 #include <utility>
 
 namespace viper::app {
@@ -46,6 +49,23 @@ constexpr std::array<const char*, 6> kLoadouts{
 
 bool of_the_flight(std::string_view what) {
     return what == "takeoff" || what == "wind";
+}
+
+constexpr const char* kLastFlown = "Last flown";
+constexpr const char* kEnding = ".route";
+
+// Without what a file name cannot have somewhere.
+std::string file_name(std::string text) {
+    constexpr std::size_t kLongest = 40;
+    std::erase_if(text, [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) == 0 && c != ' ' && c != '-' && c != '_';
+    });
+    text.erase(0, text.find_first_not_of(' '));
+    text.resize(std::min(text.size(), kLongest));
+    while (!text.empty() && text.back() == ' ') {
+        text.pop_back();
+    }
+    return text;
 }
 
 const char* kind_name(Kind kind) {
@@ -113,13 +133,17 @@ int key_of(const Rml::Event& event) {
 }  // namespace
 
 Planner::Planner(Rml::Context& context, const std::filesystem::path& data,
-                 const fight::Start& common, std::function<void(std::string_view)> choose)
+                 const std::filesystem::path& plans, const fight::Start& common,
+                 std::function<void(std::string_view)> choose)
     : context_(context),
       choose_(std::move(choose)),
+      examples_(data / "routes"),
+      plans_(plans),
       spawn_(common.spawn),
       editor_(first_plan(common)),
       check_(data),
-      asked_(editor_.revision() - 1) {
+      asked_(editor_.revision() - 1),
+      can_save_(!plans.empty()) {
     bind();
 }
 
@@ -154,6 +178,8 @@ void Planner::bind() {
     model.Bind("remarks", &remarks_);
     model.Bind("has_warning", &has_warning_);
     model.Bind("message", &message_);
+    model.Bind("title", &title_);
+    model.Bind("can_save", &can_save_);
     model.Bind("selected_number", &selected_number_);
     model.Bind("selected_name", &selected_name_);
     model.Bind("position", &position_);
@@ -190,6 +216,9 @@ void Planner::bind() {
        [this](const Rml::VariantList& with) { type_wanted_ = with.at(0).Get<Rml::String>(); });
     on("choose_stores", [this](const Rml::VariantList&) {
         choose_from(choosing_ == Choosing::Stores ? Choosing::Nothing : Choosing::Stores);
+    });
+    on("choose_plan", [this](const Rml::VariantList&) {
+        choose_from(choosing_ == Choosing::Plan ? Choosing::Nothing : Choosing::Plan);
     });
     on("pick", [this, index](const Rml::VariantList& with) { pick(index(with)); });
     on("next_kind", [this, index](const Rml::VariantList& with) {
@@ -399,6 +428,9 @@ void Planner::choose_from(Choosing what) {
             }
         }
     }
+    if (what == Choosing::Plan) {
+        list_plans();
+    }
     focus_choice_ = !choices_.empty();
     changed_ = true;
 }
@@ -408,8 +440,94 @@ void Planner::pick(std::size_t i) {
     choose_from(Choosing::Nothing);
     if (from == Choosing::Stores && i < kLoadouts.size()) {
         message_ = editor_.change_flight("stores", kLoadouts.at(i));
+    } else if (from == Choosing::Plan && i < files_.size()) {
+        load(files_[i]);
     }
     focus_ = true;
+}
+
+// --- files ---------------------------------------------------------------------------------------
+
+// One's own, then the examples.
+void Planner::list_plans() {
+    files_.clear();
+    for (const std::filesystem::path& folder : {plans_, examples_}) {
+        std::vector<std::filesystem::path> found;
+        std::error_code none;  // no folder yet: no files
+        for (std::filesystem::directory_iterator at{folder, none}, end; !none && at != end;
+             at.increment(none)) {
+            if (at->path().extension() == kEnding) {
+                found.push_back(at->path());
+            }
+        }
+        std::ranges::sort(found);
+        for (const std::filesystem::path& file : found) {
+            const std::string name = file.stem().string();
+            if (folder == plans_ && name == name_) {
+                chosen_ = static_cast<int>(choices_.size());
+            }
+            choices_.push_back(folder == plans_ ? name : name + " (example)");
+            files_.push_back(file);
+        }
+    }
+}
+
+void Planner::load(const std::filesystem::path& file) {
+    std::string problem;
+    std::optional<mission::Plan> loaded = mission::load_plan(file, problem);
+    flight::Spawn spawn = spawn_;
+    if (loaded) {
+        problem = flight::set_conditions(spawn, loaded->flight);
+    }
+    if (!loaded || !problem.empty()) {
+        message_ = problem;
+        return;
+    }
+    loaded->flight = flight::conditions(spawn);  // also what the file does not say
+    editor_.replace(*loaded);
+    const std::string name = file.stem().string();
+    name_ = file.parent_path() == plans_ && name != kLastFlown ? name : "";
+    saved_ = std::move(*loaded);
+    message_.clear();
+    air_wanted_ = false;
+    fit_ = true;
+    changed_ = true;
+}
+
+bool Planner::write(const std::filesystem::path& file) const {
+    std::error_code ignored;  // the file cannot be opened then
+    std::filesystem::create_directories(plans_, ignored);
+    std::ofstream out{file, std::ios::binary};
+    out << mission::format_plan(plan());
+    return out.flush().good();
+}
+
+std::string Planner::save(const std::string& text) {
+    const std::string name = file_name(text);
+    if (name.empty()) {
+        return "A name has letters and digits.";
+    }
+    const std::filesystem::path file = plans_ / (name + kEnding);
+    std::error_code unknown;
+    if (name != name_ && name != write_over_ && std::filesystem::exists(file, unknown)) {
+        write_over_ = name;
+        return std::format("There is a plan {} already. Enter once more to write over it.", name);
+    }
+    if (!write(file)) {
+        return std::format("Cannot write {}", file.string());
+    }
+    name_ = name;
+    saved_ = plan();
+    return "";
+}
+
+void Planner::keep_as_last_flown() {
+    if (can_save_) {
+        const std::filesystem::path file = plans_ / (std::string{kLastFlown} + kEnding);
+        if (!write(file)) {
+            VIPER_LOG_WARN("app", "cannot keep the plan in {}", file.string());
+        }
+    }
 }
 
 // --- typing --------------------------------------------------------------------------------------
@@ -460,6 +578,11 @@ void Planner::type_flight(const std::string& what) {
     }
     Rml::Element* const cell = document_->GetElementById(what);
     if (cell != nullptr) {
+        if (what == "plan") {
+            write_over_.clear();
+            open_field(*cell, what, name_);
+            return;
+        }
         open_field(*cell, what,
                    what == "takeoff"
                        ? mission::clock_text(flight::seconds_of_day(spawn_)).substr(0, 5)
@@ -498,9 +621,15 @@ void Planner::open_field(Rml::Element& cell, const std::string& what, const std:
 // Takes over what was typed. False if it was wrong; the field stays then, or the value is as it
 // was.
 bool Planner::typed(bool keep_if_wrong) {
-    const std::string value = as_in_the_file(typed_, field()->GetValue());
-    const std::string problem = of_the_flight(typed_) ? editor_.change_flight(typed_, value)
-                                                      : editor_.change(typed_, value);
+    if (typed_ == "plan" && !keep_if_wrong) {
+        leave_field();  // one went elsewhere: that is no wish to save
+        return true;
+    }
+    const std::string value = typed_ == "plan" ? std::string{field()->GetValue()}
+                                               : as_in_the_file(typed_, field()->GetValue());
+    const std::string problem = typed_ == "plan"        ? save(value)
+                                : of_the_flight(typed_) ? editor_.change_flight(typed_, value)
+                                                        : editor_.change(typed_, value);
     message_ = problem;
     changed_ = true;
     if (!problem.empty() && keep_if_wrong) {
@@ -522,7 +651,7 @@ void Planner::type_next(int identifier) {
     if (!typed(true)) {
         return;
     }
-    if (of_the_flight(what)) {
+    if (of_the_flight(what) || what == "plan") {
         if (identifier == Rml::Input::KI_TAB && what == "takeoff") {
             type_flight("wind");
         } else {
@@ -598,7 +727,7 @@ void Planner::update() {
     }
     if (!type_wanted_.empty()) {
         const std::string what = std::exchange(type_wanted_, {});
-        if (of_the_flight(what)) {
+        if (of_the_flight(what) || what == "plan") {
             type_flight(what);
         } else {
             type(editor_.selected(), what);
@@ -681,6 +810,7 @@ void Planner::refresh() {
     const auto seconds =
         table.legs.empty() ? 0 : static_cast<int>(std::lround(table.legs.back().arrival_s));
     total_time_ = std::format("{}:{:02}", seconds / 60, seconds % 60);
+    title_ = name_.empty() ? "Mission planner" : name_ + (plan() == saved_ ? "" : " *");
     can_undo_ = editor_.can_undo();
     in_the_air_ = in_the_air_at().has_value();
     show_on_map(table);

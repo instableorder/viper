@@ -40,7 +40,9 @@ public:
     // `common`: the date of the flight, and what to begin with: time, wind and stores, and the
     // route, if it has one.
     // `choose`: hears what one chose: "fly-plan" or "back".
-    Planner(Rml::Context& context, const std::filesystem::path& data, const fight::Start& common,
+    // `plans`: the folder where plans are kept, empty for none.
+    Planner(Rml::Context& context, const std::filesystem::path& data,
+            const std::filesystem::path& plans, const fight::Start& common,
             std::function<void(std::string_view)> choose);
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
@@ -60,6 +62,8 @@ public:
     [[nodiscard]] const mission::Plan& plan() const noexcept { return editor_.plan(); }
     // The steerpoint at which the flight begins, from 0; nullopt: on the runway.
     [[nodiscard]] std::optional<std::size_t> in_the_air_at() const noexcept;
+    // Keeps the plan as "Last flown", so that it is there the next time.
+    void keep_as_last_flown();
     // Held keys repeat then.
     [[nodiscard]] bool typing() const noexcept { return !typed_.empty(); }
     // Until what the flight model says about the plan shows, for pictures and tests.
@@ -85,7 +89,7 @@ private:
     };
 
     // From a list over the table.
-    enum class Choosing : std::uint8_t { Nothing, Stores };
+    enum class Choosing : std::uint8_t { Nothing, Stores, Plan };
 
     void ground_clicked(const map::Position& at) override;
     void waypoint_pressed(std::size_t i) override;
@@ -104,6 +108,11 @@ private:
 
     void choose_from(Choosing what);
     void pick(std::size_t i);
+    void list_plans();
+    void load(const std::filesystem::path& file);
+    // Empty: done, else why not.
+    [[nodiscard]] std::string save(const std::string& name);
+    [[nodiscard]] bool write(const std::filesystem::path& file) const;
 
     // `what`: as the key of mission::set_value(). In the table, or what the flight begins with.
     void type(std::size_t i, const std::string& what);
@@ -124,17 +133,23 @@ private:
     std::function<void(std::string_view)> choose_;
     Rml::ElementDocument* document_ = nullptr;
     Rml::DataModelHandle model_;
+    std::filesystem::path examples_;
+    std::filesystem::path plans_;
     flight::Spawn spawn_;  // as the plan says
     mission::PlanEditor editor_;
     PlanCheck check_;
-    std::uint64_t asked_;      // the revision that was last asked about
-    std::vector<bool> bad_;    // by leg, as of the last answer
-    std::string typed_;        // what is being typed, or empty
-    std::string type_wanted_;  // with the next update
-    bool changed_ = true;      // since refresh()
-    bool fit_ = true;          // the map to the route
-    bool reveal_ = false;      // the selected line, if it is out of sight
-    bool focus_ = false;       // the same line gets the keys
+    std::string name_;                          // of the plan, once it has one
+    mission::Plan saved_;                       // as its file has it
+    std::string write_over_;                    // asked whether to, for this name
+    std::vector<std::filesystem::path> files_;  // that one can pick from
+    std::uint64_t asked_;                       // the revision that was last asked about
+    std::vector<bool> bad_;                     // by leg, as of the last answer
+    std::string typed_;                         // what is being typed, or empty
+    std::string type_wanted_;                   // with the next update
+    bool changed_ = true;                       // since refresh()
+    bool fit_ = true;                           // the map to the route
+    bool reveal_ = false;                       // the selected line, if it is out of sight
+    bool focus_ = false;                        // the same line gets the keys
     bool air_wanted_ = false;
     Choosing choosing_ = Choosing::Nothing;
     bool focus_choice_ = false;  // the one that is on, or the first, gets the keys
@@ -144,6 +159,8 @@ private:
     int selected_ = 0;
     std::vector<Remark> remarks_;
     bool has_warning_ = false;
+    std::string title_;
+    bool can_save_ = false;
     std::string message_;
     std::vector<std::string> choices_;
     int chosen_ = -1;

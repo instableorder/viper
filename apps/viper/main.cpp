@@ -1534,9 +1534,9 @@ int main(int argc, char** argv) {
         for (const viper::app::Departure& d : offered) {
             schedule.push_back(d.line);
         }
-        menu =
-            std::make_unique<viper::app::Menu>(*screens->context(), o.data_dir, std::move(schedule),
-                                               theatre_dir, start_of(o, environment.get()));
+        menu = std::make_unique<viper::app::Menu>(
+            *screens->context(), o.data_dir, std::move(schedule), theatre_dir,
+            start_of(o, environment.get()), platform::config_dir() / "plans");
     }
     if (menu && !menu->ok()) {
         menu.reset();
@@ -1769,7 +1769,8 @@ int main(int argc, char** argv) {
                 break;
             case Choice::Plan: menu->show_planner(); break;
             case Choice::FlyPlan: {
-                const viper::app::Planner& planner = *menu->planner();
+                viper::app::Planner& planner = *menu->planner();
+                planner.keep_as_last_flown();
                 planned = viper::app::planned_flight(start_of(o, environment.get()), planner.plan(),
                                                      planner.in_the_air_at(), environment.get());
                 VIPER_LOG_INFO("app", "planned flight: {}, {}", planned->line.mission,

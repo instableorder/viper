@@ -89,8 +89,9 @@ struct Rig {
     RmlUi ui;
     Menu menu;
 
-    explicit Rig(const Window& window = kUsual, const fight::Start& common = {})
-        : menu(*ui.context, VIPER_DATA_DIR, offered(), kTheatre, common) {
+    explicit Rig(const Window& window = kUsual, const fight::Start& common = {},
+                 const std::filesystem::path& plans = {})
+        : menu(*ui.context, VIPER_DATA_DIR, offered(), kTheatre, common, plans) {
         ui.context->SetDimensions({window.width, window.height});
         ui.context->SetDensityIndependentPixelRatio(
             viper::ui::scale_for(window.width, window.height));

@@ -40,7 +40,7 @@ constexpr std::array<std::pair<std::string_view, Menu::Choice>, 10> kChoices{{
 
 Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
            std::vector<ScheduledFlight> schedule, const std::filesystem::path& theatre,
-           const fight::Start& common)
+           const fight::Start& common, const std::filesystem::path& plans)
     : context_(context),
       folder_(data / "ui"),
       schedule_(std::move(schedule)),
@@ -86,7 +86,8 @@ Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
             key(pressed.at(0).Get<int>());
         });
     if (has_map_) {
-        planner_.emplace(context_, data, common, [this](std::string_view name) { choose(name); });
+        planner_.emplace(context_, data, plans, common,
+                         [this](std::string_view name) { choose(name); });
     }
     load();
 }

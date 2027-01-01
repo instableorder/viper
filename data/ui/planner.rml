@@ -10,7 +10,7 @@
 
         #dock { position: absolute; left: 0; top: 0; bottom: 0; width: 500dp; box-sizing: border-box; padding: 14dp 20dp 20dp 20dp; display: flex; flex-direction: column; border-right: 1dp var(--night-soft); }
         .top { display: flex; align-items: center; gap: 10dp; height: 44dp; }
-        .title { flex: 1; font-family: Montserrat; font-weight: 700; font-size: 24dp; color: var(--paper-high); }
+        .title { flex: 1; height: 30dp; line-height: 30dp; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: Montserrat; font-weight: 700; font-size: 24dp; color: var(--paper-high); }
 
         .name { font-weight: 600; font-size: 16dp; line-height: 20dp; letter-spacing: 1.2dp; text-transform: uppercase; white-space: nowrap; color: var(--night-line); }
         .value { font-family: B612; font-weight: 400; font-size: 16dp; line-height: 22dp; white-space: nowrap; color: var(--paper-high); }
@@ -99,7 +99,7 @@
     </div>
 
     <div id="dock">
-        <div class="top"><div class="title">Mission planner</div><key class="quiet" data-event-click="choose('back')">Menu</key></div>
+        <div class="top"><div id="plan" class="title left">{{title}}</div><key class="quiet" data-if="can_save" data-event-click="choose_plan()">Load</key><key class="quiet" data-if="can_save" data-event-click="edit_flight('plan')">Save</key><key class="quiet" data-event-click="choose('back')">Menu</key></div>
         <div class="band">
             <div class="f"><div class="name">Date</div><div class="value">{{date}}</div></div>
             <div class="f edit" data-event-click="edit_flight('takeoff')"><div class="name">Take-off</div><div id="takeoff" class="value left">{{takeoff}}</div></div>

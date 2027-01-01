@@ -209,6 +209,7 @@ key {
 /* One of many, or a choice that is on: <key class="quiet on">. */
 key.quiet { padding: 5dp 12dp; background-color: #00000000; border: 1dp var(--night-soft); font-family: Barlow; font-weight: 600; font-size: 16dp; line-height: 20dp; }
 key.quiet.on { background-color: var(--ink); border-color: var(--night-line); }
+key.quiet.on:hover, key.quiet.on:focus-visible { background-color: var(--night-line); }
 key.off { color: var(--night-soft); }
 key:hover, key:focus-visible { background-color: var(--night-line); color: var(--night); }
 

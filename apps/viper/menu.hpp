@@ -62,10 +62,10 @@ public:
 
     // `data`: the data directory. The context must outlive the menu; it takes
     // one menu at a time. `theatre`: its directory, empty for menus without a map and a
-    // planner. `common`: what a planned flight has beside its plan.
+    // planner. `common`: what a planned flight has beside its plan. `plans`: see Planner.
     Menu(Rml::Context& context, const std::filesystem::path& data,
          std::vector<ScheduledFlight> schedule, const std::filesystem::path& theatre,
-         const fight::Start& common = {});
+         const fight::Start& common = {}, const std::filesystem::path& plans = {});
     Menu(const Menu&) = delete;
     Menu& operator=(const Menu&) = delete;
     Menu(Menu&&) = delete;

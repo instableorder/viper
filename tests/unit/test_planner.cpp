@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 
@@ -55,8 +56,9 @@ fight::Start with_route(mission::Route route) {
 
 // The planner, opened.
 struct Desk : Rig {
-    explicit Desk(const Window& window = kUsual, const fight::Start& common = {})
-        : Rig(window, common) {
+    explicit Desk(const Window& window = kUsual, const fight::Start& common = {},
+                  const std::filesystem::path& plans = {})
+        : Rig(window, common, plans) {
         menu.show_planner();
         settle();
     }
@@ -435,4 +437,83 @@ VIPER_TEST("planner: take-off time and wind are typed, stores are picked") {
         CHECK(d.start.spawn.wind_kt == 20.0);
         CHECK(d.line.time == "18:15");
     }
+}
+
+VIPER_TEST("planner: a plan is saved under a name, and loaded again as it was") {
+    const std::filesystem::path plans =
+        std::filesystem::temp_directory_path() / "viper_test_planner_plans";
+    std::filesystem::remove_all(plans);
+    {
+        Desk desk{kSmall, with_route(example()), plans};
+        const auto plan = [&desk]() -> const mission::Plan& { return desk.menu.planner()->plan(); };
+        const auto save_as = [&desk](const char* name) {
+            desk.click(desk.middle_of(".top key", 1));
+            desk.settle();
+            CHECK(desk.field_is_over("#plan", 0));
+            desk.write(name);
+            (void)desk.press({kEnter});
+            desk.settle();
+        };
+        CHECK(desk.text_of("#plan") == "Mission planner");
+        desk.click(desk.middle_of("#wind", 0));
+        desk.settle();
+        desk.write("310/20");
+        (void)desk.press({kEnter});
+        desk.settle();
+        save_as("../Red: \"Flag\" 1");
+        CHECK(std::filesystem::exists(plans / "Red Flag 1.route"));
+        CHECK(desk.text_of("#plan") == "Red Flag 1");
+        const mission::Plan first = plan();
+        (void)desk.press({kInsert});
+        desk.settle();
+        CHECK(desk.text_of("#plan") == "Red Flag 1 *");
+        desk.menu.planner()->keep_as_last_flown();
+
+        // Another name is another file. That of a plan that is there asks first.
+        save_as("second");
+        const mission::Plan second = plan();
+        save_as("Red Flag 1");
+        CHECK(desk.menu.typing());
+        CHECK(desk.find(".message").size() == 1);
+        std::string error;
+        CHECK(mission::load_plan(plans / "Red Flag 1.route", error) == first);
+        // To click elsewhere is no yes.
+        desk.click(desk.middle_of("stpt .number", 1));
+        desk.settle();
+        CHECK(!desk.menu.typing());
+        CHECK(mission::load_plan(plans / "Red Flag 1.route", error) == first);
+        save_as("Red Flag 1");
+        (void)desk.press({kEnter});
+        desk.settle();
+        CHECK(mission::load_plan(plans / "Red Flag 1.route", error) == second);
+
+        desk.click(desk.middle_of(".top key", 0));
+        desk.settle();
+        const Rml::ElementList list = desk.find("#choices key");
+        CHECK(list.size() == 4);
+        CHECK(list.size() == 4 && list[0]->GetInnerRML() == "Last flown" &&
+              list[3]->GetInnerRML() == "ranges (example)");
+        desk.click(desk.middle_of("#choices key", 3));
+        desk.settle();
+        CHECK(plan().route == example());
+        CHECK((plan().flight.wind == mission::Wind{310.0, 20.0}));  // the file does not say
+        CHECK(desk.text_of("#plan") == "Mission planner");
+        desk.ctrl(Rml::Input::KI_Z);  // loading can be taken back
+        CHECK(plan() == second);
+        std::ofstream{plans / "broken.route"} << "steerpoint\n";
+        std::ofstream{plans / "odd.route"} << "flight stores=x\nsteerpoint 36 -115 alt=1\n";
+        for (const std::size_t at : {std::size_t{2}, std::size_t{3}}) {
+            desk.click(desk.middle_of(".top key", 0));
+            desk.settle();
+            desk.click(desk.middle_of("#choices key", at));
+            desk.settle();
+            CHECK(desk.find(".message").size() == 1);
+            CHECK(plan() == second);
+        }
+    }
+    {
+        Desk desk{kUsual};  // without a folder
+        CHECK(desk.find(".top key").size() == 1);
+    }
+    std::filesystem::remove_all(plans);
 }
