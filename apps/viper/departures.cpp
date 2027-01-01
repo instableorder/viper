@@ -141,7 +141,9 @@ std::vector<ui::MapWaypoint> waypoints(const mission::Route& route) {
     using Sign = ui::MapWaypoint::Sign;
     std::vector<ui::MapWaypoint> out;
     for (const mission::Steerpoint& s : route) {
-        ui::MapWaypoint w{.at = {s.lat_deg, s.lon_deg}, .label = std::to_string(out.size() + 1)};
+        ui::MapWaypoint w;
+        w.at = {s.lat_deg, s.lon_deg};
+        w.label = std::to_string(out.size() + 1);
         if (s.kind == Kind::Initial) {
             w.sign = Sign::Square;
             w.label += " IP";
