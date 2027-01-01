@@ -1,12 +1,15 @@
 // The menus around flying: the main menu with its missions, the pause menu,
-// the map, which both of them open, and a cover while the world around a new
-// flight loads. They only show and ask: the main loop takes what the user chose and
+// the map of the flight, the mission planner (planner.hpp), and a cover while the world
+// around a new flight loads. They only show and ask: the main loop takes what the user chose and
 // does it.
 //
-// The screens are main_menu.rml, pause.rml, map.rml and cover.rml in data/ui. They
+// The screens are main_menu.rml, pause.rml, map.rml, planner.rml and cover.rml in data/ui. They
 // work with the mouse, and with the arrows, Enter and Esc.
 #pragma once
 
+#include "planner.hpp"
+
+#include <viper/fight/flight_world.hpp>
 #include <viper/map/projection.hpp>
 #include <viper/ui/map_element.hpp>
 
@@ -16,6 +19,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Rml {
@@ -41,13 +45,27 @@ struct ScheduledFlight {
 
 class Menu {
 public:
-    enum class Screen : std::uint8_t { None, Main, Pause, Cover, Map };
-    enum class Choice : std::uint8_t { None, Fly, Resume, Again, End, Controls, Exit, Map, Back };
+    enum class Screen : std::uint8_t { None, Main, Pause, Cover, Map, Planner };
+    enum class Choice : std::uint8_t {
+        None,
+        Fly,
+        Resume,
+        Again,
+        End,
+        Controls,
+        Exit,
+        Map,
+        Plan,
+        FlyPlan,
+        Back,
+    };
 
     // `data`: the data directory. The context must outlive the menu; it takes
-    // one menu at a time. `theatre`: its directory, empty for menus without a map.
+    // one menu at a time. `theatre`: its directory, empty for menus without a map and a
+    // planner. `common`: what a planned flight has beside its plan.
     Menu(Rml::Context& context, const std::filesystem::path& data,
-         std::vector<ScheduledFlight> schedule, const std::filesystem::path& theatre);
+         std::vector<ScheduledFlight> schedule, const std::filesystem::path& theatre,
+         const fight::Start& common = {});
     Menu(const Menu&) = delete;
     Menu& operator=(const Menu&) = delete;
     Menu(Menu&&) = delete;
@@ -63,20 +81,33 @@ public:
     void show_pause(std::string time, std::string flown);
     // `flight`: which one begins, null if it is none of the menu's.
     void show_cover(const ScheduledFlight* flight);
-    // Over the screen that is open, and back to it. `route`: of the flight.
+    // Over the screen that is open. `route`: of the flight.
     void show_map(std::vector<viper::ui::MapWaypoint> route);
-    void leave_map();
+    // `problem`: why the planned flight could not begin, if it could not.
+    void show_planner(std::string problem = {});
+    // From the map or the planner to where one came from.
+    void go_back();
     void close();
+    // Once a frame, before the context's update.
+    void update();
     [[nodiscard]] Screen screen() const noexcept { return screen_; }
 
     // Nothing of what is behind it shows.
     [[nodiscard]] bool hides_the_world() const noexcept {
-        return !hidden_ && (screen_ == Screen::Main || screen_ == Screen::Map);
+        return !hidden_ &&
+               (screen_ == Screen::Main || screen_ == Screen::Map || screen_ == Screen::Planner);
     }
 
     // Where the mouse is on the map, if it is, and the ground there, metres above the sea.
     [[nodiscard]] std::optional<viper::map::Position> under_mouse() const;
     void show_position(std::optional<viper::map::Position> at, double elevation_m);
+
+    // There is none without a map.
+    [[nodiscard]] Planner* planner() noexcept { return planner_ ? &*planner_ : nullptr; }
+    // One types into a field: held keys repeat then.
+    [[nodiscard]] bool typing() const noexcept {
+        return screen_ == Screen::Planner && planner_ && planner_->typing();
+    }
 
     // Out of sight, but still open: something else is in front.
     void set_hidden(bool hidden);
@@ -97,14 +128,16 @@ private:
     void open(Screen screen);
     void show();
     void key(int identifier);
+    void choose(std::string_view name);
     void show_selected_on_map();
 
     Rml::Context& context_;
     std::filesystem::path folder_;
-    std::array<Rml::ElementDocument*, 5> documents_{};  // by Screen
+    std::array<Rml::ElementDocument*, 6> documents_{};  // by Screen
     Screen screen_ = Screen::None;
     Screen below_map_ = Screen::None;
     std::optional<viper::ui::MapInstancer> maps_;  // makes the elements <map>
+    std::optional<Planner> planner_;
     bool hidden_ = false;
     Choice choice_ = Choice::None;
     // What the screens show.

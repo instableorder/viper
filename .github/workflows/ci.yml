@@ -153,9 +153,9 @@ jobs:
           SDL_AUDIO_DRIVER=dummy xvfb-run -a -s "-screen 0 1920x1080x24" \
             $out/apps/viper --self-test --menu --validation --video-driver x11 --log-dir $out/logs \
             --size 960x600 --render-scale 0.25 --msaa 1 --record $out/menu.vrec --acmi $out/menu.acmi
-          # The self-test begins its flight a second time, the menus fly four. All must replay as
+          # The self-test begins its flight a second time, the menus fly five. All must replay as
           # they were flown.
-          for f in self self-2 menu menu-2 menu-3 menu-4; do
+          for f in self self-2 menu menu-2 menu-3 menu-4 menu-5; do
             $out/apps/viper_headless --world flight --replay $out/$f.vrec --acmi $out/$f-replay.acmi
             cmp $out/$f.acmi $out/$f-replay.acmi
           done

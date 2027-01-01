@@ -1,4 +1,5 @@
 #include <viper/core/log.hpp>
+#include <viper/map/route_labels.hpp>
 #include <viper/ui/map_element.hpp>
 
 #include <RmlUi/Core.h>
@@ -40,14 +41,21 @@ const Rml::Colourb kSignColour{11, 15, 36};  // within its outline
 constexpr float kRouteWidth = 1.8F;          // dp, as all of these
 constexpr float kRouteEdgeWidth = 4.0F;
 constexpr float kSignRadius = 5.5F;
-constexpr double kSameSign = 10.0;    // closer together they have one label
-constexpr double kStraightOn = 0.35;  // sum of the directions of two legs that hardly turn
-constexpr double kLabelBeside = 16.0;
-constexpr double kLetter = 9.5;  // wide
-constexpr double kLabelAbove = 19.0;
+constexpr float kTickWidth = 1.4F;
+constexpr float kTickHalf = 4.5F;
+constexpr double kTickMiles = 10.0;  // not dp
+constexpr double kTickFree = 3.5;    // miles, before the steerpoint
+const Rml::Colourb kSelectedColour{242, 163, 27};
+const Rml::Colourb kBadColour{255, 107, 87};
+constexpr double kSameSign = 10.0;   // closer together they have one label
+constexpr double kLetter = 9.5;      // wide
+constexpr double kLine = 16.0;       // high
+constexpr double kSignReach = 13.0;  // for the mouse
+constexpr double kHold = 4.0;        // so far the mouse may slip in a click
 
 constexpr std::array kEvents{Rml::EventId::Mousemove,   Rml::EventId::Mouseout,
-                             Rml::EventId::Dragstart,   Rml::EventId::Drag,
+                             Rml::EventId::Mousedown,   Rml::EventId::Click,
+                             Rml::EventId::Drag,        Rml::EventId::Dragend,
                              Rml::EventId::Mousescroll, Rml::EventId::Keydown};
 
 // A line whose edges fade out over a pixel: smooth without multisampling.
@@ -77,7 +85,10 @@ void add_line(Rml::Mesh& mesh, Rml::Vector2f a, Rml::Vector2f b, float width, Rm
 }
 
 // A closed shape around a point, of a colour within its outline.
-void add_sign(Rml::Mesh& mesh, Rml::Vector2f at, MapWaypoint::Sign sign, float dp) {
+void add_sign(Rml::Mesh& mesh, Rml::Vector2f at, const MapWaypoint& w, float dp) {
+    const MapWaypoint::Sign sign = w.sign;
+    const Rml::ColourbPremultiplied within =
+        (w.selected ? kSelectedColour : kSignColour).ToPremultiplied();
     int corners = 20;
     float radius = kSignRadius;
     float turned = 0.0F;  // of the first corner, clockwise from up
@@ -96,9 +107,9 @@ void add_sign(Rml::Mesh& mesh, Rml::Vector2f at, MapWaypoint::Sign sign, float d
         outline.push_back(at + Rml::Vector2f{std::sin(angle), -std::cos(angle)} * (radius * dp));
     }
     const auto middle = static_cast<int>(mesh.vertices.size());
-    mesh.vertices.push_back({at, kSignColour.ToPremultiplied(), {}});
+    mesh.vertices.push_back({at, within, {}});
     for (const Rml::Vector2f corner : outline) {
-        mesh.vertices.push_back({corner, kSignColour.ToPremultiplied(), {}});
+        mesh.vertices.push_back({corner, within, {}});
     }
     for (int i = 1; i <= corners; ++i) {
         mesh.indices.insert(mesh.indices.end(), {middle, middle + i, middle + i + 1});
@@ -170,6 +181,7 @@ void MapElement::show(MapContent content) {
         view_.fit(*content_.part);
     }
     built_scale_ = 0.0;  // the lines are other ones, even at the same scale
+    labelled_scale_ = 0.0;
 }
 
 std::optional<map::Position> MapElement::under_mouse() const {
@@ -190,10 +202,24 @@ void MapElement::ProcessEvent(Rml::Event& event) {
     switch (event.GetId()) {
         case Rml::EventId::Mousemove: mouse_ = mouse; break;
         case Rml::EventId::Mouseout: mouse_.reset(); break;
-        case Rml::EventId::Dragstart: dragged_from_ = mouse; break;
-        case Rml::EventId::Drag:
-            view_.pan(mouse.x - dragged_from_.x, mouse.y - dragged_from_.y);
-            dragged_from_ = mouse;
+        case Rml::EventId::Mousedown:
+            if (event.GetParameter("button", 0) == 0) {
+                mouse_pressed(mouse);
+            }
+            break;
+        case Rml::EventId::Drag: mouse_dragged(mouse); break;
+        case Rml::EventId::Dragend:
+            if (listener_ != nullptr && grabbed_ && dragging_) {
+                listener_->waypoint_dropped();
+            }
+            break;
+        case Rml::EventId::Click:
+            if (listener_ != nullptr && !grabbed_ && !dragging_) {
+                const std::optional<map::Position> at = under_mouse();
+                if (at) {
+                    listener_->ground_clicked(*at);
+                }
+            }
             break;
         case Rml::EventId::Mousescroll:
             view_.zoom(std::pow(kWheelZoom, -event.GetParameter("wheel_delta_y", 0.0)), mouse);
@@ -208,18 +234,61 @@ void MapElement::ProcessEvent(Rml::Event& event) {
     }
 }
 
+void MapElement::mouse_pressed(map::Point mouse) {
+    pressed_at_ = dragged_from_ = mouse;
+    dragging_ = false;
+    grabbed_ = listener_ != nullptr ? waypoint_at(mouse) : std::nullopt;
+    if (grabbed_) {
+        listener_->waypoint_pressed(*grabbed_);
+    }
+}
+
+void MapElement::mouse_dragged(map::Point mouse) {
+    const double slipped = std::hypot(mouse.x - pressed_at_.x, mouse.y - pressed_at_.y);
+    dragging_ = dragging_ || slipped > kHold * dp();
+    if (!dragging_) {
+        return;
+    }
+    if (grabbed_ && listener_ != nullptr) {
+        const map::Box& box = relief_.box();
+        const map::Position to = view_.position(mouse);
+        listener_->waypoint_dragged(*grabbed_, {std::clamp(to.lat_deg, box.south, box.north),
+                                                std::clamp(to.lon_deg, box.west, box.east)});
+    } else {
+        view_.pan(mouse.x - dragged_from_.x, mouse.y - dragged_from_.y);
+        dragged_from_ = mouse;
+    }
+}
+
+// Of several at one place the selected one, or the last.
+std::optional<std::size_t> MapElement::waypoint_at(map::Point mouse) const {
+    std::optional<std::size_t> found;
+    for (std::size_t i = 0; i < content_.route.size(); ++i) {
+        const map::Point at = view_.pixel(content_.route[i].at);
+        const bool there = std::hypot(at.x - mouse.x, at.y - mouse.y) < kSignReach * dp();
+        if (there && !(found && content_.route[*found].selected)) {
+            found = i;
+        }
+    }
+    return found;
+}
+
+void MapElement::zoom(double factor) {
+    const map::Point size = view_.size();
+    view_.zoom(factor, {size.x * 0.5, size.y * 0.5});
+}
+
 bool MapElement::key(int identifier) {
     const map::Point size = view_.size();
-    const map::Point middle{size.x * 0.5, size.y * 0.5};
     switch (identifier) {
         case Rml::Input::KI_LEFT: view_.pan(size.x * kKeyPan, 0.0); return true;
         case Rml::Input::KI_RIGHT: view_.pan(-size.x * kKeyPan, 0.0); return true;
         case Rml::Input::KI_UP: view_.pan(0.0, size.y * kKeyPan); return true;
         case Rml::Input::KI_DOWN: view_.pan(0.0, -size.y * kKeyPan); return true;
         case Rml::Input::KI_ADD:
-        case Rml::Input::KI_OEM_PLUS: view_.zoom(kKeyZoom, middle); return true;
+        case Rml::Input::KI_OEM_PLUS: zoom(kKeyZoom); return true;
         case Rml::Input::KI_SUBTRACT:
-        case Rml::Input::KI_OEM_MINUS: view_.zoom(1.0 / kKeyZoom, middle); return true;
+        case Rml::Input::KI_OEM_MINUS: zoom(1.0 / kKeyZoom); return true;
         default: return false;
     }
 }
@@ -370,66 +439,114 @@ void MapElement::draw_lines() {
 
 void MapElement::draw_route(Rml::Mesh& mesh, const std::vector<Rml::Vector2f>& at) const {
     const auto pixels = static_cast<float>(dp());
-    for (const auto& [width, colour] :
-         {std::pair{kRouteEdgeWidth, kRunwayEdge}, std::pair{kRouteWidth, kRouteColour}}) {
+    for (const bool edge : {true, false}) {
         for (std::size_t i = 1; i < at.size(); ++i) {
-            if (at[i] != at[i - 1]) {
-                add_line(mesh, at[i - 1], at[i], width * pixels, colour);
+            if (at[i] == at[i - 1]) {
+                continue;
+            }
+            const MapWaypoint& to = content_.route[i];
+            const Rml::Colourb colour = edge            ? kRunwayEdge
+                                        : to.leg_is_bad ? kBadColour
+                                        : to.selected   ? kSelectedColour
+                                                        : kRouteColour;
+            const float wider = edge ? kRouteEdgeWidth - kRouteWidth : 0.0F;
+            add_line(mesh, at[i - 1], at[i], (kRouteWidth + wider) * pixels, colour);
+            const Rml::Vector2f leg = at[i] - at[i - 1];
+            const Rml::Vector2f across = Rml::Vector2f{-leg.y, leg.x}.Normalise() * pixels;
+            const auto ticks = static_cast<int>((to.leg_miles - kTickFree) / kTickMiles);
+            for (int n = 1; n <= ticks; ++n) {
+                const Rml::Vector2f tick =
+                    at[i - 1] + leg * static_cast<float>(n * kTickMiles / to.leg_miles);
+                add_line(mesh, tick - across * kTickHalf, tick + across * kTickHalf,
+                         (kTickWidth + wider) * pixels, colour);
             }
         }
     }
     for (std::size_t i = 0; i < at.size(); ++i) {
-        add_sign(mesh, at[i], content_.route[i].sign, pixels);
+        add_sign(mesh, at[i], content_.route[i], pixels);
     }
 }
 
-void MapElement::label_route(std::vector<Label>& labels) const {
+void MapElement::find_room_for_labels(const std::vector<map::Point>& at) {
     const std::vector<MapWaypoint>& route = content_.route;
-    std::vector<map::Point> at;
-    at.reserve(route.size());
-    for (const MapWaypoint& w : route) {
-        at.push_back(view_.pixel(w.at));
-    }
+    const auto size_of = [this](const std::string& text) {
+        return map::Point{static_cast<double>(text.size()) * kLetter * dp(),
+                          text.empty() ? 0.0 : kLine * dp()};
+    };
+    std::vector<std::string> texts(route.size());
     std::vector<bool> named(route.size(), false);
     for (std::size_t i = 0; i < route.size(); ++i) {
         if (named[i] || marked(at[i])) {
             continue;
         }
-        std::string text;
-        map::Point leg{0.0, 1.0};  // the direction of the last one that begins or ends here
-        map::Point legs;           // the sum of those of all
-        const auto add_leg = [&](std::size_t from, std::size_t to) {
-            const double length = std::hypot(at[to].x - at[from].x, at[to].y - at[from].y);
-            if (length > 0.0) {
-                leg = {(at[to].x - at[from].x) / length, (at[to].y - at[from].y) / length};
-                legs = {legs.x + leg.x, legs.y + leg.y};
-            }
-        };
         for (std::size_t k = i; k < route.size(); ++k) {
-            if (named[k] || std::hypot(at[k].x - at[i].x, at[k].y - at[i].y) > kSameSign * dp()) {
-                continue;
-            }
-            named[k] = true;
-            text += (text.empty() ? "" : " / ") + route[k].label;
-            if (k > 0) {
-                add_leg(k, k - 1);
-            }
-            if (k + 1 < route.size()) {
-                add_leg(k, k + 1);
+            if (!named[k] && std::hypot(at[k].x - at[i].x, at[k].y - at[i].y) < kSameSign * dp()) {
+                named[k] = true;
+                texts[i] += (texts[i].empty() ? "" : " / ") + route[k].label;
             }
         }
-        const double length = std::hypot(legs.x, legs.y);
-        map::Point away{-legs.x / length, -legs.y / length};
-        if (length < kStraightOn) {
-            // Both sides are as good: to the left, where no runway has its label.
-            const double side = std::copysign(1.0, leg.y);
-            away = {-leg.y * side, leg.x * side};
+    }
+    std::vector<map::Point> point_sizes;
+    std::vector<map::Point> leg_sizes;
+    point_sizes.reserve(route.size());
+    leg_sizes.reserve(route.size());
+    for (std::size_t i = 0; i < route.size(); ++i) {
+        point_sizes.push_back(size_of(texts[i]));
+        if (i > 0) {
+            leg_sizes.push_back(size_of(route[i].leg));
         }
-        const double beside = kLabelBeside + kLetter * 0.5 * static_cast<double>(text.size());
-        labels.push_back({"waypoint",
-                          Rml::StringUtilities::EncodeRml(text),
-                          {static_cast<float>(at[i].x + away.x * beside * dp()),
-                           static_cast<float>(at[i].y + away.y * kLabelAbove * dp())}});
+    }
+    std::vector<map::Taken> taken;
+    for (const terrain::RunwayInfo& r : relief_.runways()) {
+        const map::Point runway =
+            view_.pixel({(r.lat[0] + r.lat[1]) * 0.5, (r.lon[0] + r.lon[1]) * 0.5});
+        taken.push_back({{runway.x + 48.0 * dp(), runway.y}, {72.0 * dp(), 32.0 * dp()}});
+    }
+    const map::RouteLabels places =
+        map::place_route_labels(at, point_sizes, leg_sizes, taken, dp());
+
+    route_labels_.clear();
+    const auto add = [&](const char* kind, Rml::String rml, map::Point middle) {
+        route_labels_.push_back(
+            {kind,
+             std::move(rml),
+             {static_cast<float>(middle.x - at[0].x), static_cast<float>(middle.y - at[0].y)}});
+    };
+    for (std::size_t i = 0; i < places.legs.size(); ++i) {
+        const std::optional<map::Slanted>& place = places.legs[i];
+        if (place) {
+            add("leg",
+                std::format(R"(<div style="transform: rotate({:.1f}deg);">{}</div>)",
+                            place->turn_deg, Rml::StringUtilities::EncodeRml(route[i + 1].leg)),
+                place->middle);
+        }
+    }
+    for (std::size_t i = 0; i < places.points.size(); ++i) {
+        const std::optional<map::Point>& place = places.points[i];
+        if (place) {
+            add(route[i].selected ? "waypoint on" : "waypoint",
+                Rml::StringUtilities::EncodeRml(texts[i]), *place);
+        }
+    }
+}
+
+void MapElement::label_route(std::vector<Label>& labels) {
+    if (content_.route.empty()) {
+        return;
+    }
+    if (labelled_scale_ != view_.pixels_per_degree()) {
+        labelled_scale_ = view_.pixels_per_degree();
+        std::vector<map::Point> at;
+        at.reserve(content_.route.size());
+        for (const MapWaypoint& w : content_.route) {
+            at.push_back(view_.pixel(w.at));
+        }
+        find_room_for_labels(at);
+    }
+    const map::Point first = view_.pixel(content_.route.front().at);
+    for (Label label : route_labels_) {
+        label.at += Rml::Vector2f{static_cast<float>(first.x), static_cast<float>(first.y)};
+        labels.push_back(std::move(label));
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <numbers>
 
 namespace viper::map {
@@ -27,7 +28,17 @@ std::vector<Tile> tiles_between(int z, Point low, Point high) {
     return tiles;
 }
 
+std::string angle_text(double degrees, char positive, char negative) {
+    const auto tenths = std::lround(std::abs(degrees) * 600.0);
+    return std::format("{} {}\u00b0{:02}.{}'", degrees < 0.0 ? negative : positive, tenths / 600,
+                       tenths % 600 / 10, tenths % 10);
+}
+
 }  // namespace
+
+std::string position_text(const Position& p) {
+    return angle_text(p.lat_deg, 'N', 'S') + "  " + angle_text(p.lon_deg, 'E', 'W');
+}
 
 Point project(Position p) noexcept {
     return {p.lon_deg, -std::log(std::tan((45.0 + p.lat_deg * 0.5) * kRadians)) / kRadians};

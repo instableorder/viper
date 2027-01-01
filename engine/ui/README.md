@@ -10,11 +10,12 @@ laid out and styled like web pages. Dear ImGui stays for developer tools
   feeds SDL3 events to it (RmlUi's own `RmlUi_Platform_SDL.cpp`).
 * What the screens show and do is the app's: `apps/viper/menu.*` has the main
   menu, the pause menu, the map and the cover while a flight loads, each a document
-  bound to the data model `menu`. The class needs only a context, so the game, the
+  bound to the data model `menu`. `planner.*` has the mission planner, with a model of
+  its own; what one can do to a plan is `mission::PlanEditor`'s, without any UI. The class needs only a context, so the game, the
   tool below and `tests/unit/test_menu.cpp` run the same code.
 * `<map>` (`map_element.hpp`) draws the map of the theatre from `engine/map`: the
   ground, grid and runways, and with `show()` marks and courses, such as those of a
-  flight. A coarser tile fills in for one that is not painted yet. `look="night"` has
+  flight. With `tell()` someone hears of clicks and of steerpoints that are dragged. A coarser tile fills in for one that is not painted yet. `look="night"` has
   the relief alone. It exists once a `MapInstancer` is registered with RmlUi.
 * Drawing is the renderer's (`engine/render/src/rml_pass.*`), through
   `Renderer::ui_render_interface()`: one `ui` pass on the window, above the
@@ -83,6 +84,8 @@ in B612. Over the world, as in the pause menu, there is only the slab with its r
   Where they lead otherwise depends on the layout, and so on the window's size.
 * `data-for` makes its elements with the context's next `Update()`: until then
   there is nothing to focus.
+* Enter clicks what has the focus after the screen's own handler: one that moves the
+  focus has to wait for the next frame.
 * A hidden document keeps the focus, and would still get the keys.
   `Ui::handle_event()` passes none on while nothing is shown.
 * Fonts are loaded by `ui::load_fonts()`. `@font-face` takes paths from the

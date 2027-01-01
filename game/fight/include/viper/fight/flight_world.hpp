@@ -39,6 +39,9 @@ struct Start {
     double geoid_undulation = 0.0;
     std::optional<Setup> bandit;
     mission::Route route;  // loaded into the jet; may be empty
+    // The steerpoint one is guided to at first, from 1. Nullopt: the first one, or on the ground,
+    // where one stands at that already, the second.
+    std::optional<int> steerpoint;
 };
 
 // The state a flight begins with, as a snapshot. The rest as for FlightWorld,

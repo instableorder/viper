@@ -168,7 +168,10 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     for (viper::app::Departure& d : viper::app::departures({}, {}, nullptr)) {
         schedule.push_back(std::move(d.line));
     }
-    viper::app::Menu menu{context, data, schedule, theatre};
+    viper::fight::Start common;
+    common.route = route;
+    common.spawn.loadout[1] = common.spawn.loadout[7] = viper::fm::Store::kKestrel;
+    viper::app::Menu menu{context, data, schedule, theatre, common};
     menu.show_main();
     camera.shoot("main_menu");
     press(context, Rml::Input::KI_DOWN);
@@ -197,6 +200,33 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     menu.show_map(viper::app::waypoints(route));
     context.ProcessMouseWheel(6.0F, 0);  // back again
     camera.shoot("map-route");
+
+    menu.show_planner();
+    viper::app::Planner& planner = *menu.planner();
+    const auto settle = [&] {  // what one frame after the other does in the game
+        for (int i = 0; i < 3; ++i) {
+            menu.update();
+            context.Update();
+        }
+        planner.wait_for_check();
+    };
+    settle();
+    for (int i = 0; i < 8; ++i) {
+        press(context, Rml::Input::KI_DOWN);
+    }
+    menu.show_position(menu.under_mouse(), 1091.0);
+    settle();
+    camera.shoot("planner");
+    press(context, Rml::Input::KI_RETURN);
+    settle();
+    press(context, Rml::Input::KI_TAB);
+    press(context, Rml::Input::KI_TAB);
+    context.ProcessTextInput("184100");
+    context.Update();
+    camera.shoot("planner-typing");
+    press(context, Rml::Input::KI_RETURN);
+    settle();
+    camera.shoot("planner-too-fast");
 }
 
 struct Window {

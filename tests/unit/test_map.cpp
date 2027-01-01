@@ -3,6 +3,7 @@
 
 #include <viper/map/projection.hpp>
 #include <viper/map/relief.hpp>
+#include <viper/map/route_labels.hpp>
 
 #include <algorithm>
 #include <array>
@@ -11,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <numbers>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -283,4 +286,73 @@ VIPER_TEST("map: photographs show where a theatre has them") {
         CHECK(paint(*at_night, tile).rgba == night.rgba);
     }
     std::filesystem::remove_all(theatre);
+}
+
+VIPER_TEST("map: the labels of a route are clear of its lines and of each other") {
+    // The example route, and a narrow one that goes back on itself.
+    const std::vector<std::vector<map::Point>> routes{
+        {{729, 742},
+         {1229, 580},
+         {1262, 365},
+         {1191, 162},
+         {1010, 66},
+         {785, 114},
+         {570, 60},
+         {370, 150},
+         {417, 300},
+         {260, 401},
+         {408, 562},
+         {680, 597},
+         {1090, 817}},
+        {{100, 500}, {500, 500}, {500, 440}, {120, 440}, {100, 300}, {600, 290}}};
+    const auto corners = [](map::Point middle, map::Point size, double turn_deg) {
+        const double turn = turn_deg * std::numbers::pi / 180.0;
+        std::vector<map::Point> out;
+        for (int x = -5; x <= 5; ++x) {
+            for (const double y : {-0.5, 0.0, 0.5}) {
+                const double across = size.x * x / 10.0;
+                const double down = size.y * y;
+                out.push_back({middle.x + across * std::cos(turn) - down * std::sin(turn),
+                               middle.y + across * std::sin(turn) + down * std::cos(turn)});
+            }
+        }
+        return out;
+    };
+    const auto to_line = [](map::Point p, map::Point a, map::Point b) {
+        const double dx = b.x - a.x;
+        const double dy = b.y - a.y;
+        const double t =
+            std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy), 0.0, 1.0);
+        return std::hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
+    };
+    for (const std::vector<map::Point>& at : routes) {
+        const std::vector<map::Point> number(at.size(), {38.0, 16.0});
+        const std::vector<map::Point> course(at.size() - 1, {66.0, 16.0});
+        const map::RouteLabels labels = map::place_route_labels(at, number, course, {}, 1.0);
+        std::vector<std::vector<map::Point>> texts;
+        for (const std::optional<map::Point>& p : labels.points) {
+            CHECK(p.has_value());
+            texts.push_back(corners(p.value_or(map::Point{}), number[0], 0.0));
+        }
+        for (const std::optional<map::Slanted>& leg : labels.legs) {
+            if (leg) {
+                CHECK(std::abs(leg->turn_deg) <= 90.0);
+                texts.push_back(corners(leg->middle, course[0], leg->turn_deg));
+            }
+        }
+        CHECK(texts.size() >= 2 * at.size() - 3);  // a leg or two may be too short
+        for (std::size_t i = 0; i < texts.size(); ++i) {
+            for (const map::Point p : texts[i]) {
+                for (std::size_t k = 1; k < at.size(); ++k) {
+                    CHECK(to_line(p, at[k - 1], at[k]) > 1.0);
+                }
+                for (std::size_t k = i + 1; k < texts.size(); ++k) {
+                    for (const map::Point q : texts[k]) {
+                        CHECK(std::hypot(p.x - q.x, p.y - q.y) > 1.0);
+                    }
+                }
+            }
+        }
+    }
+    CHECK(map::place_route_labels({}, {}, {}, {}, 1.0).points.empty());
 }

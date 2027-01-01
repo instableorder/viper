@@ -206,6 +206,10 @@ key {
     color: var(--paper-high);
     tab-index: auto; nav: auto; cursor: pointer;
 }
+/* One of many, or a choice that is on: <key class="quiet on">. */
+key.quiet { padding: 5dp 12dp; background-color: #00000000; border: 1dp var(--night-soft); font-family: Barlow; font-weight: 600; font-size: 16dp; line-height: 20dp; }
+key.quiet.on { background-color: var(--ink); border-color: var(--night-line); }
+key.off { color: var(--night-soft); }
 key:hover, key:focus-visible { background-color: var(--night-line); color: var(--night); }
 
 /* --- The map (viper/ui/map_element.hpp), and what clips it. --------------------------- */
@@ -218,7 +222,10 @@ mark.lat { margin: -26dp 0 0 10dp; font-effect: outline(2dp #0b0f24); }
 mark.lon { margin: 6dp 0 0 8dp; font-effect: outline(2dp #0b0f24); }
 mark.runway { margin: -14dp 0 0 16dp; padding: 1dp 8dp; background-color: var(--night); border: 1.5dp var(--night-line); font-family: Montserrat; font-weight: 700; color: var(--paper-high); }
 
+mark.leg { width: 120dp; height: 22dp; margin: -11dp 0 0 -60dp; text-align: center; color: #e4e6ff; font-effect: outline(2dp #0b0f24); }
+mark.leg div { height: 22dp; }
 mark.waypoint { width: 120dp; margin: -11dp 0 0 -60dp; text-align: center; font-weight: 700; color: var(--paper-high); font-effect: outline(2dp #0b0f24); }
+mark.waypoint.on { color: var(--go); }
 
 mark.start, mark.bandit { width: 0; height: 0; }
 mark .sign { position: absolute; }

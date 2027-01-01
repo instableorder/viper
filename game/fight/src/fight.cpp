@@ -78,7 +78,7 @@ sim::SimId Fight::player(const sim::World& world) const {
 }
 
 bool Fight::populate(sim::World& world, const std::optional<Setup>& bandit,
-                     const mission::Route& route) {
+                     const mission::Route& route, std::optional<int> steerpoint) {
     std::optional<sim::VehicleState> jet;
     for (const sim::VehicleState& v : flight_.vehicles().states(world)) {
         if (v.kind == flight::kind::kF16) {
@@ -92,9 +92,8 @@ bool Fight::populate(sim::World& world, const std::optional<Setup>& bandit,
 
     const sim::Entity radar = radar_->install(world, jet->id);
     world.ecs().get<avionics::RadarState>(radar).mode = avionics::RadarMode::Search;
-    // On the ground one stands at the first steerpoint already.
     const bool on_the_ground = flight_.view(world).data.weight_on_wheels;
-    avionics::Navigation::load(world, jet->id, route, on_the_ground ? 2 : 1);
+    avionics::Navigation::load(world, jet->id, route, steerpoint.value_or(on_the_ground ? 2 : 1));
     if (!bandit) {
         return true;
     }

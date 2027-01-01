@@ -49,15 +49,40 @@ struct MapCourse {
     map::Position to;
 };
 
-// A place on a route, with its sign on a line that joins it to the next. Its label is on the
-// outside of the turn: <mark class="waypoint">LABEL</mark>, with a common one for those that
-// are too close together to tell apart, and none under a MapMark.
+// A place on a route, with its sign on a line that joins it to the next. Its label is beside it:
+// <mark class="waypoint">LABEL</mark>, with the class `on` as well for the selected one, and a
+// common one for those that are too close together to tell apart; none under a MapMark. Along the
+// leg to it there can be another one: <mark class="leg"><div>LABEL</div></mark>.
 struct MapWaypoint {
     enum class Sign : std::uint8_t { Circle, Square, Triangle };
 
     map::Position at;
     Sign sign = Sign::Circle;
     std::string label;
+    bool selected = false;
+    // The leg that leads here.
+    std::string leg;
+    double leg_miles = 0.0;  // it gets a tick every ten of them
+    bool leg_is_bad = false;
+};
+
+// Hears what one does to the route with the mouse.
+class MapListener {
+public:
+    virtual ~MapListener() = default;
+    // The ground, inside of the theatre.
+    virtual void ground_clicked(const map::Position& at) = 0;
+    // One of MapContent::route, by its index. It may be dragged then, and is dropped after that.
+    virtual void waypoint_pressed(std::size_t i) = 0;
+    virtual void waypoint_dragged(std::size_t i, const map::Position& to) = 0;
+    virtual void waypoint_dropped() = 0;
+
+protected:
+    MapListener() = default;
+    MapListener(const MapListener&) = default;
+    MapListener& operator=(const MapListener&) = default;
+    MapListener(MapListener&&) = default;
+    MapListener& operator=(MapListener&&) = default;
 };
 
 struct MapContent {
@@ -77,10 +102,16 @@ public:
     ~MapElement() override;
 
     void show(MapContent content);
+    // Null: the mouse only moves the map. Must outlive the element, or be taken away before.
+    void tell(MapListener* listener) noexcept { listener_ = listener; }
     // All that shows is painted, as of the last update.
     [[nodiscard]] bool complete() const noexcept { return requested_.empty(); }
 
     [[nodiscard]] const map::View& view() const noexcept { return view_; }
+    // Of the theatre.
+    [[nodiscard]] const map::Box& box() const noexcept { return relief_.box(); }
+    // Closer, or farther away if less than 1, about the middle.
+    void zoom(double factor);
     // Nothing while the mouse is elsewhere, or outside of the theatre.
     [[nodiscard]] std::optional<map::Position> under_mouse() const;
 
@@ -113,7 +144,11 @@ private:
     void draw_lines();
     void place_labels();
     void draw_route(Rml::Mesh& mesh, const std::vector<Rml::Vector2f>& at) const;
-    void label_route(std::vector<Label>& labels) const;
+    void label_route(std::vector<Label>& labels);
+    void find_room_for_labels(const std::vector<map::Point>& at);
+    void mouse_pressed(map::Point mouse);
+    void mouse_dragged(map::Point mouse);
+    [[nodiscard]] std::optional<std::size_t> waypoint_at(map::Point mouse) const;
     [[nodiscard]] bool marked(map::Point pixel) const;
     void show_labels(std::vector<Label> labels);
     [[nodiscard]] double dp() const;  // in pixels
@@ -136,8 +171,16 @@ private:
     std::vector<Label> labels_;
     std::vector<Rml::Element*> marks_;  // children; more than labels_ if some are hidden
 
+    // Of the route, with their places from the first steerpoint. They only change with the scale.
+    std::vector<Label> route_labels_;
+    double labelled_scale_ = 0.0;
+
+    MapListener* listener_ = nullptr;
     std::optional<map::Point> mouse_;  // pixels in the element
+    map::Point pressed_at_;
     map::Point dragged_from_;
+    bool dragging_ = false;
+    std::optional<std::size_t> grabbed_;  // of the route
 };
 
 // Makes the <map> elements of a theatre. Must outlive them.
