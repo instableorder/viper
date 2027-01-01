@@ -26,9 +26,14 @@ class RenderInterface;
 
 namespace viper::ui {
 
-// Load the fonts that the kit (data/ui/kit.rcss) names, after Rml::Initialise().
+// Load the fonts that the styles in data/ui name, after Rml::Initialise().
 // `data` is the data directory. RmlUi logs what it cannot load.
 void load_fonts(const std::filesystem::path& data);
+
+// Pixels per dp in a window of this size. Screens are made for 1920 x 1080 and scale
+// with whichever side has less room, but not below three quarters, where the text
+// would get too small.
+[[nodiscard]] float scale_for(int width, int height) noexcept;
 
 class Ui {
 public:
@@ -47,9 +52,7 @@ public:
     // Feed an SDL event. While no document is shown, only the mouse's position
     // counts.
     void handle_event(SDL_Event& event);
-    // Lay out for a picture of this size in pixels. Screens are made for
-    // 1920 x 1080 and scale with whichever side has less room, but not below
-    // three quarters, where the text would get too small.
+    // Lay out for a picture of this size in pixels, with scale_for() it.
     void update(int width, int height);
     // Hand this frame's geometry to the render interface.
     void render();

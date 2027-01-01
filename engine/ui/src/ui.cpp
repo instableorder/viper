@@ -11,19 +11,36 @@ namespace viper::ui {
 
 namespace {
 
-constexpr std::array<std::string_view, 4> kFonts{
-    "b612/B612-Regular.ttf",  // also stands in for glyphs the others lack
-    "b612/B612-Bold.ttf",
-    "routed-gothic/routed-gothic.ttf",
-    "routed-gothic/routed-gothic-wide.ttf",
+// RmlUi would take the weight from the file, and Barlow's Medium and SemiBold both for normal.
+struct Font {
+    std::string_view file;
+    const char* family;
+    int weight;
 };
+constexpr std::array<Font, 8> kFonts{{
+    {"b612/B612-Regular.ttf", "B612", 400},  // also stands in for glyphs the others lack
+    {"b612/B612-Bold.ttf", "B612", 700},
+    {"barlow/BarlowSemiCondensed-Medium.ttf", "Barlow", 500},
+    {"barlow/BarlowSemiCondensed-SemiBold.ttf", "Barlow", 600},
+    {"montserrat/Montserrat-wght.ttf", "Montserrat", 700},
+    {"montserrat/Montserrat-wght.ttf", "Montserrat", 800},
+    {"routed-gothic/routed-gothic.ttf", "Routed Gothic", 400},
+    {"routed-gothic/routed-gothic-wide.ttf", "Routed Gothic Wide", 400},
+}};
 
 }  // namespace
 
 void load_fonts(const std::filesystem::path& data) {
-    for (const std::string_view font : kFonts) {
-        (void)Rml::LoadFontFace((data / "fonts" / font).string(), font == kFonts.front());
+    for (const Font& font : kFonts) {
+        (void)Rml::LoadFontFace(
+            (data / "fonts" / font.file).string(), font.family, Rml::Style::FontStyle::Normal,
+            static_cast<Rml::Style::FontWeight>(font.weight), &font == kFonts.data());
     }
+}
+
+float scale_for(int width, int height) noexcept {
+    return std::max(
+        0.75F, std::min(static_cast<float>(width) / 1920.0F, static_cast<float>(height) / 1080.0F));
 }
 
 // RmlUi's SDL system interface (time, cursors, clipboard, text input) with
@@ -90,8 +107,7 @@ void Ui::update(int width, int height) {
         return;
     }
     const Rml::Vector2i size{width, height};
-    const float scale = std::max(
-        0.75F, std::min(static_cast<float>(width) / 1920.0F, static_cast<float>(height) / 1080.0F));
+    const float scale = scale_for(width, height);
     if (context_->GetDimensions() != size) {
         context_->SetDimensions(size);
     }

@@ -21,6 +21,7 @@ constexpr SDL_Keycode kEsc = SDLK_ESCAPE;
 constexpr SDL_Keycode kEnter = SDLK_RETURN;
 constexpr SDL_Keycode kUp = SDLK_UP;
 constexpr SDL_Keycode kDown = SDLK_DOWN;
+constexpr SDL_Keycode kLeft = SDLK_LEFT;
 constexpr SDL_Keycode kRight = SDLK_RIGHT;
 
 constexpr Key kKeys[] = {
@@ -68,12 +69,9 @@ constexpr Key kKeys[] = {
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
-    // The map: closer, to the east, and back. From the first flight, because what is to the right
-    // of the others depends on the window's size.
+    // The map: closer, to the east, and back.
+    {Screen::Main, kLeft},
     {Screen::Main, kUp},
-    {Screen::Main, kUp},
-    {Screen::Main, kRight},
-    {Screen::Main, kDown},
     {Screen::Main, kEnter},
     {Screen::Map, SDLK_KP_PLUS},
     {Screen::Map, SDLK_KP_PLUS},
@@ -81,10 +79,8 @@ constexpr Key kKeys[] = {
     {Screen::Map, SDLK_KP_MINUS},
     {Screen::Map, kEsc},
     // Exit.
-    {Screen::Main, kRight},
+    {Screen::Main, kLeft},
     {Screen::Main, kDown},
-    {Screen::Main, kDown},
-    {Screen::Main, kRight},
     {Screen::Main, kEnter},
 };
 

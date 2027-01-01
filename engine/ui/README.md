@@ -12,17 +12,21 @@ laid out and styled like web pages. Dear ImGui stays for developer tools
   menu, the pause menu, the map and the cover while a flight loads, each a document bound
   to the data model `menu`. The class needs only a context, so the game, the tool
   below and `tests/unit/test_menu.cpp` run the same code.
-* `<map>` (`map_element.hpp`) draws the map of the theatre from `engine/map`: relief,
-  grid and runways, with a coarser tile wherever one is not painted yet. It exists
-  once a `MapInstancer` is registered with RmlUi.
+* `<map>` (`map_element.hpp`) draws the map of the theatre from `engine/map`: the
+  ground, grid and runways, and with `show()` marks and courses, such as those of a
+  flight. A coarser tile fills in for one that is not painted yet. `look="night"` has
+  the relief alone. It exists once a `MapInstancer` is registered with RmlUi.
 * Drawing is the renderer's (`engine/render/src/rml_pass.*`), through
   `Renderer::ui_render_interface()`: one `ui` pass on the window, above the
   HUD, below the debug UI, included in screenshots. New textures go up within that
   pass, so nothing waits for the GPU.
-* Screens live in `data/ui/`: colours in `theme.rcss`, parts in `kit.rcss`,
-  and a document for each screen. Fonts are in `data/fonts/`.
+* Screens live in `data/ui/`: colours in `theme.rcss`, parts in `paper.rcss` (and in
+  `kit.rcss` those of the old look), and a document for each screen. Fonts are in
+  `data/fonts/`. `tools/ui/make_images.py` makes the images: the contour lines from the
+  baked theatre, and `shapes.png`, one sheet of white shapes that the styles colour.
 * `viper_ui_shot` (`tests/ui/`) draws every screen, and a page with every part
-  of the kit, to `screenshots/ui-*.png` in the build directory, without a GPU. It
+  of the kit, to `screenshots/ui-*.png` in the build directory, without a GPU, once
+  as in a window of 1920 x 1080 and once as in one of 960 x 600. It
   runs as the test `ui_screens` and fails on any complaint of RmlUi's and on
   anything `rml_pass` cannot draw.
 
@@ -54,12 +58,11 @@ night with the map. On the desk one chooses, in the window one sees what was cho
 8. No text below 16dp: the smallest that stayed readable in a picture shrunk to a
    headset's resolution (20 pixels per degree; not tried in a headset yet).
 
-Names and titles are to be set in Montserrat, longer text in Barlow Semi Condensed,
-values in B612. The first two are not in `data/fonts/` yet.
+Names and titles are set in Montserrat, longer text in Barlow Semi Condensed, values
+in B612.
 
-So far only the map looks like this. The main menu, the pause menu and the cover still
-look like the jet's panels: grey bays with engraved lines, keys, and values in
-windows. New screens follow the rules above, and those three are to be moved over.
+The pause menu, the cover and the map's panel still have parts of the old look, the
+jet's panels (`kit.rcss`). They are to be moved over.
 
 ## What to know about RmlUi
 
@@ -69,11 +72,16 @@ windows. New screens follow the rules above, and those three are to be moved ove
   in an element (`ui_screens` finds it).
 * `overflow: hidden` clips only when RmlUi knows that something overflows.
   Around an element that draws itself, add `clip: always`.
+* `text-transform: capitalize` is accepted and does nothing.
+* A shape that is stretched (`tiled-horizontal`) must not touch what is transparent in
+  its image, or its edges fade.
 * Not in `rml_pass`: clip masks (`overflow: hidden` with rounded corners or under
   a transform), layers and filters (shadows, blur, opacity of groups), shaders
   (gradients), 3D transforms, and images that repeat.
 * The arrows move the focus between elements with `tab-index: auto` and
-  `nav: auto` (`kit.rcss`), and Enter clicks. `:focus-visible` shows where one is.
+  `nav: auto`, and Enter clicks. `:focus-visible` shows where one is. Inside of an
+  element that scrolls they stay there, unless told where to go (`nav-left: #id`).
+  Where they lead otherwise depends on the layout, and so on the window's size.
 * `data-for` makes its elements with the context's next `Update()`: until then
   there is nothing to focus.
 * A hidden document keeps the focus, and would still get the keys.

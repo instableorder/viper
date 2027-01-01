@@ -3,6 +3,7 @@
 
 #include <compare>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace viper::map {
@@ -55,8 +56,11 @@ public:
     // The whole box, in a picture of no size yet.
     explicit View(const Box& box);
 
-    // Keeps the middle and the scale. The first size shows the whole box.
+    // Keeps the middle and the scale, or what fit() asked for. The first size shows the whole box.
     void resize(double width, double height);
+    // Shows this part, as large as it fits, until the map is moved or zoomed. Around it nothing
+    // beyond the view's own box shows, where that can be helped.
+    void fit(const Box& part);
     // The map moves by so many pixels.
     void pan(double right, double down);
     // `factor` > 1: closer. What is at the pixel `about` stays there, as far as the box allows.
@@ -76,12 +80,14 @@ public:
 
 private:
     void stay_inside() noexcept;
+    void show_all_of(const Box& part) noexcept;
     [[nodiscard]] double whole_box_scale() const noexcept;
 
     Point low_, high_;  // the box on the map, degrees
     Point centre_;
     double scale_ = 0.0;  // pixels per degree of longitude; 0: not sized yet
     double width_ = 0.0, height_ = 0.0;
+    std::optional<Box> fitted_;
 };
 
 }  // namespace viper::map

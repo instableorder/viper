@@ -40,22 +40,26 @@ std::string angle_text(double degrees, char positive, char negative) {
 }  // namespace
 
 Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
-           std::vector<ScheduledFlight> schedule, viper::map::Relief* relief)
+           std::vector<ScheduledFlight> schedule, const std::filesystem::path& theatre)
     : context_(context),
       folder_(data / "ui"),
       schedule_(std::move(schedule)),
-      has_map_(relief != nullptr) {
-    if (relief != nullptr) {
-        maps_.emplace(*relief);
+      has_map_(!theatre.empty()) {
+    if (has_map_) {
+        maps_.emplace(theatre);
         Rml::Factory::RegisterElementInstancer("map", &*maps_);
     }
     Rml::DataModelConstructor model = context_.CreateDataModel(kModel);
     Rml::StructHandle<ScheduledFlight> flight = model.RegisterStruct<ScheduledFlight>();
+    flight.RegisterMember("icon", &ScheduledFlight::icon);
     flight.RegisterMember("time", &ScheduledFlight::time);
     flight.RegisterMember("callsign", &ScheduledFlight::callsign);
     flight.RegisterMember("mission", &ScheduledFlight::mission);
-    flight.RegisterMember("start", &ScheduledFlight::start);
+    flight.RegisterMember("place", &ScheduledFlight::place);
+    flight.RegisterMember("detail", &ScheduledFlight::detail);
     flight.RegisterMember("stores", &ScheduledFlight::stores);
+    flight.RegisterMember("wind", &ScheduledFlight::wind);
+    flight.RegisterMember("brief", &ScheduledFlight::brief);
     model.RegisterArray<std::vector<ScheduledFlight>>();
     model.Bind("schedule", &schedule_);
     model.Bind("selected", &selected_);
@@ -69,6 +73,7 @@ Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
         "select", [this](Rml::DataModelHandle handle, Rml::Event&, const Rml::VariantList& line) {
             selected_ = line.at(0).Get<int>();
             handle.DirtyVariable("selected");
+            show_selected_on_map();
         });
     model.BindEventCallback(
         "choose", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& what) {
@@ -103,6 +108,17 @@ void Menu::load() {
         VIPER_LOG_ERROR("ui", "cannot load the menus from {}", folder_.string());
     }
     context_.Update();  // fills in the schedule's lines, so that one can be focused
+    show_selected_on_map();
+}
+
+void Menu::show_selected_on_map() {
+    Rml::ElementDocument* const main = documents_[static_cast<std::size_t>(Screen::Main)];
+    auto* const map =
+        main != nullptr ? dynamic_cast<viper::ui::MapElement*>(main->GetElementById("mission-map"))
+                        : nullptr;
+    if (map != nullptr && selected() < schedule_.size()) {
+        map->show(schedule_[selected()].on_the_map);
+    }
 }
 
 void Menu::unload() {

@@ -1,9 +1,14 @@
-// <map>: the map of a theatre (engine/map) in a screen. It draws the relief, a grid
-// with its degrees, and the runways.
+// <map>: the map of a theatre (engine/map) in a screen. It draws the ground, a grid
+// with its degrees, the runways, and the marks and courses it is given. The ground is
+// photographs with relief, or with `look="night"` relief alone in the colours of the night.
+//
+// It draws beyond its edges: what is around it has to clip (`overflow: hidden; clip:
+// always`), unless it fills the window.
 //
 // Drag pans and the wheel zooms, if its style has `drag: drag`; with the focus, the
 // arrows pan, and + and - zoom. Its labels are elements <mark> with the class `lat`,
-// `lon` or `runway`; their style must place them absolutely and let the mouse through.
+// `lon` or `runway`, or that of a MapMark; their style must place them absolutely and let
+// the mouse through.
 #pragma once
 
 #include <viper/map/projection.hpp>
@@ -16,12 +21,39 @@
 #include <RmlUi/Core/Geometry.h>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace viper::ui {
+
+// A sign at a place, turned to its heading, with a label on the side with more room:
+//   <mark class="KIND"><div class="sign"/><div class="side"><div class="tag">
+//     <b>NAME</b><span>VALUE</span></div></div></mark>
+// with the class `left` as well if the label belongs on the left.
+struct MapMark {
+    std::string kind;
+    map::Position at;
+    double heading_deg = 0.0;
+    std::string name;
+    std::string value;
+};
+
+// A dashed line between two marks.
+struct MapCourse {
+    map::Position from;
+    map::Position to;
+};
+
+struct MapContent {
+    map::Box part;  // of the map, to show at first
+    std::vector<MapMark> marks;
+    std::vector<MapCourse> courses;
+};
 
 class MapElement final : public Rml::Element, private Rml::EventListener {
 public:
@@ -31,6 +63,10 @@ public:
     MapElement(MapElement&&) = delete;
     MapElement& operator=(MapElement&&) = delete;
     ~MapElement() override;
+
+    void show(MapContent content);
+    // All that shows is painted, as of the last update.
+    [[nodiscard]] bool complete() const noexcept { return requested_.empty(); }
 
     [[nodiscard]] const map::View& view() const noexcept { return view_; }
     // Nothing while the mouse is elsewhere, or outside of the theatre.
@@ -47,8 +83,8 @@ private:
         Rml::Geometry quad;
     };
     struct Label {
-        const char* kind = "";  // its class
-        Rml::String text;
+        Rml::String kind;  // its classes
+        Rml::String rml;
         Rml::Vector2f at;  // pixels in the element
 
         friend bool operator==(const Label&, const Label&) = default;
@@ -64,6 +100,7 @@ private:
     void place_tiles();
     void draw_lines();
     void place_labels();
+    [[nodiscard]] bool marked(map::Point pixel) const;
     void show_labels(std::vector<Label> labels);
     [[nodiscard]] double dp() const;  // in pixels
     [[nodiscard]] int grid_minutes() const;
@@ -72,6 +109,7 @@ private:
 
     map::Relief& relief_;
     map::View view_;
+    MapContent content_;
     std::vector<map::Tile> overview_;  // always kept, to fill in for what is not painted yet
     std::vector<map::Tile> visible_;
     std::vector<map::Tile> requested_;
@@ -88,16 +126,18 @@ private:
     map::Point dragged_from_;
 };
 
-// Makes the <map> elements. Must outlive them.
+// Makes the <map> elements of a theatre. Must outlive them.
 class MapInstancer final : public Rml::ElementInstancer {
 public:
-    explicit MapInstancer(map::Relief& relief) : relief_(relief) {}
+    explicit MapInstancer(std::filesystem::path theatre) : theatre_(std::move(theatre)) {}
     Rml::ElementPtr InstanceElement(Rml::Element* parent, const Rml::String& tag,
                                     const Rml::XMLAttributes& attributes) override;
     void ReleaseElement(Rml::Element* element) override;
 
 private:
-    map::Relief& relief_;
+    std::filesystem::path theatre_;
+    // Each paints on a thread of its own, from when the first element asks for it.
+    std::map<map::Look, std::unique_ptr<map::Relief>> reliefs_;
 };
 
 }  // namespace viper::ui

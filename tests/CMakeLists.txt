@@ -67,8 +67,8 @@ if(TARGET viper::render)
   target_link_libraries(viper_unit_tests PRIVATE viper::render)
 endif()
 if(TARGET viper::ui)
-  target_sources(viper_unit_tests PRIVATE unit/test_map.cpp unit/test_menu.cpp
-    "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp")
+  target_sources(viper_unit_tests PRIVATE unit/test_map.cpp unit/test_menu.cpp unit/test_departures.cpp
+    "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp" "${PROJECT_SOURCE_DIR}/apps/viper/departures.cpp")
   target_link_libraries(viper_unit_tests PRIVATE viper::ui viper::map viper_stb)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     set_source_files_properties(unit/test_map.cpp PROPERTIES COMPILE_OPTIONS "-Wno-maybe-uninitialized")  # stb
@@ -327,9 +327,10 @@ endif()
 # uploads them with its screenshots). Fails on any complaint of RmlUi's and on
 # anything the game's renderer cannot draw.
 if(TARGET viper::ui)
-  add_executable(viper_ui_shot ui/ui_shot.cpp ui/soft_render.cpp "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp")
+  add_executable(viper_ui_shot ui/ui_shot.cpp ui/soft_render.cpp "${PROJECT_SOURCE_DIR}/apps/viper/menu.cpp"
+    "${PROJECT_SOURCE_DIR}/apps/viper/departures.cpp")
   target_include_directories(viper_ui_shot PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
-  target_link_libraries(viper_ui_shot PRIVATE viper::ui viper::core viper_stb)
+  target_link_libraries(viper_ui_shot PRIVATE viper::ui viper::fight viper::core viper_stb)
   viper_target(viper_ui_shot)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(viper_ui_shot PRIVATE -Wno-maybe-uninitialized)  # stb, as above
@@ -337,7 +338,7 @@ if(TARGET viper::ui)
   add_test(NAME ui_screens
     COMMAND viper_ui_shot ${PROJECT_SOURCE_DIR}/data ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test
             ${CMAKE_BINARY_DIR}/screenshots
-            ${CMAKE_CURRENT_SOURCE_DIR}/ui/parts.rml)
+            ${CMAKE_CURRENT_SOURCE_DIR}/ui/parts.rml ${CMAKE_CURRENT_SOURCE_DIR}/ui/paper_parts.rml)
 endif()
 
 # --- First-playable flight (M7) -------------------------------------------------
