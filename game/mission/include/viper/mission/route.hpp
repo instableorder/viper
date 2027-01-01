@@ -55,6 +55,11 @@ struct RouteError {
 // parse_route(format_route(r)) gives r.
 [[nodiscard]] std::string format_route(const Route& route);
 
+// Changes what a word of the file says: `key` is alt, speed, time, kind or name. Without a value,
+// speed and time are taken away; each of them takes the place of the other. If something is wrong
+// with the value, it says what and changes nothing.
+[[nodiscard]] std::string set_value(Steerpoint& s, std::string_view key, std::string_view value);
+
 // "18:50:00", for seconds of the day; what goes beyond a day is cut off.
 [[nodiscard]] std::string clock_text(double seconds);
 

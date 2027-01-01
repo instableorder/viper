@@ -33,6 +33,7 @@ add_executable(viper_unit_tests
   unit/test_support.cpp
   unit/test_fuze.cpp
   unit/test_platform.cpp
+  unit/test_plan.cpp
   unit/test_presentation.cpp
   unit/test_radar.cpp
   unit/test_sensors.cpp

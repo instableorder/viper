@@ -204,6 +204,27 @@ std::string format_route(const Route& route) {
     return text;
 }
 
+std::string set_value(Steerpoint& s, std::string_view key, std::string_view value) {
+    Steerpoint changed = s;
+    const bool speed = key == "speed";
+    if (speed || key == "time") {
+        changed.speed_kt.reset();
+        changed.time_s.reset();
+    }
+    if (!value.empty() || (!speed && key != "time")) {
+        // Quotes cannot be written to the file.
+        std::string text{value};
+        std::erase_if(text, [](char c) { return c == '"' || static_cast<unsigned char>(c) < ' '; });
+        bool has_altitude = false;
+        std::string problem = set(changed, {std::string{key}, std::move(text)}, has_altitude);
+        if (!problem.empty()) {
+            return problem;
+        }
+    }
+    s = std::move(changed);
+    return "";
+}
+
 std::string clock_text(double seconds) {
     const long long all = std::llround(seconds);
     const long long s = (all % kDay + kDay) % kDay;
