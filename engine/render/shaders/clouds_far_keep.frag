@@ -6,6 +6,9 @@
 //
 // Distances as in the march: r the surface the ray stopped at, below 0 where nobody saw the pixel;
 // g how far away the cloud is, below 0 while it is only filled in from its neighbours.
+//
+// From an aircraft near clouds slide over far ones, and the colours of two that do must never mix: what of a cloud
+// stayed behind where it has just been was a pattern of dots along its rim, until each pixel had had its turn.
 #include "clouds.glsl"
 #include "clouds_far.glsl"
 #include "clouds_upsample.h"
@@ -18,6 +21,16 @@ layout(set = 1, binding = 13) uniform sampler2DArray last_distance;
 layout(location = 0) in vec2 in_ndc;
 layout(location = 0) out vec4 out_image;
 layout(location = 1) out vec2 out_distance;
+
+// How many pixels what is one metre away has moved since the last frame, by the eye's own way.
+float slide;
+
+// Whether what is seen at two distances has moved alike since then. 0: nothing is there, or the sky.
+bool together(float a, float b) {
+    float one = a == 0.0 ? 0.0 : 1.0 / abs(a);
+    float other = b == 0.0 ? 0.0 : 1.0 / abs(b);
+    return slide * abs(one - other) < 0.25;
+}
 
 vec4 last_at(vec2 at, vec2 size) {
     vec2 i = floor(at);
@@ -41,6 +54,28 @@ vec4 last_at(vec2 at, vec2 size) {
         most = max(most, c);
     }
     return clamp(sum, least, most);
+}
+
+// The same for a cloud so far away: beside one that moves differently only from its own pixels.
+vec4 last_of(vec2 at, vec2 size, float away) {
+    ivec2 i = ivec2(floor(at));
+    vec2 part = at - vec2(i);
+    vec4 sum = vec4(0.0);
+    float weights = 0.0;
+    bool alone = true;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        vec2 d = texelFetch(last_distance, ivec3(i + o, 0), 0).rg;
+        if (d.r < 0.0 || !together(d.g, away)) {
+            alone = false;
+            continue;
+        }
+        vec2 b = mix(1.0 - part, part, vec2(o));
+        float w = b.x * b.y + 1.0e-4;
+        sum += w * texelFetch(last_image, ivec3(i + o, 0), 0);
+        weights += w;
+    }
+    return alone || weights <= 0.0 ? last_at(at, size) : sum / weights;
 }
 
 void main() {
@@ -84,7 +119,7 @@ void main() {
     }
 
     // Where this pixel was in the last frame, by how far away the cloud around it is, and then by
-    // how far away the one is that is found there.
+    // how far away the one is that is found there, until the two agree.
     vec2 place = (vec2(pixel) + 0.5) / size;
     vec3 dir = far_ray(place);
     // A GPU's atan is some hundredths of a pixel off. Added up from frame to frame that shifts the
@@ -95,22 +130,26 @@ void main() {
     vec4 kept = vec4(0.0, 0.0, 0.0, 1.0);
     vec2 was = vec2(0.0);
     float away = nearest;
-    for (int k = 0; known && k < 2; ++k) {
+    slide = length(cross(mat3(far.to_last) * dir, far.to_last[3].xyz)) * 0.5 * size.y / far.shape.x;
+    // The rim of a cloud moves by whole pixels here. Rounded another way in each of the nine frames it is as fast as the cloud.
+    vec2 rounded = (3.0 * far.turn.xy + far.turn.yx + 0.5) / float(apart * apart);
+    bool found = false;
+    for (int k = 0; known && !found && k < 3; ++k) {
         vec3 before = far_place((far.to_last * vec4(dir * away, 1.0)).xyz, far.shape.w);
         was = (before.xy - off) * size - 0.5;
         known =
             before.z > 0.0 && all(greaterThan(was, vec2(1.0))) && all(lessThan(was, size - 2.0));
         if (known) {
-            kept_distance = texelFetch(last_distance, ivec3(ivec2(was + 0.5), 0), 0).rg;
+            kept_distance = texelFetch(last_distance, ivec3(ivec2(was + rounded), 0), 0).rg;
             known = kept_distance.r >= 0.0;
-            if (abs(kept_distance.g) == 0.0 || abs(abs(kept_distance.g) - away) < 0.05 * away) {
-                break;
-            }
-            away = abs(kept_distance.g);
+            found = together(kept_distance.g, away);
+            away = kept_distance.g == 0.0 ? 1.0e5 : abs(kept_distance.g);
         }
     }
+    // Not found: another cloud was in front of it. And what was only filled in is filled in anew.
+    known = known && (weights <= 0.0 || (found && kept_distance.g >= 0.0));
     if (known) {
-        kept = last_at(was, size);
+        kept = last_of(was, size, kept_distance.g);
     }
     if (weights <= 0.0) {
         // Nobody sees it now: it stays for when they do again.
@@ -144,7 +183,7 @@ void main() {
         vec2 d = texelFetch(new_distance, cell, 0).rg;
         if (d.r >= 0.0) {
             vec4 c = texelFetch(new_image, cell, 0);
-            out_image = known && kept_distance.g >= 0.0 ? mix(c, kept, far.turn.z) : c;
+            out_image = known ? mix(c, kept, far.turn.z) : c;
             out_distance = d;
             return;
         }
@@ -154,6 +193,19 @@ void main() {
         out_distance = kept_distance;
         return;
     }
-    out_image = filled / weights;
+    vec4 same = vec4(0.0);
+    float fits = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        ivec3 cell = ivec3(clamp(corner + o, ivec2(0), last_cell), 0);
+        vec2 d = texelFetch(new_distance, cell, 0).rg;
+        if (d.r >= 0.0 && together(d.g, filled_distance.g)) {
+            vec2 b = mix(1.0 - part, part, vec2(o));
+            float w = b.x * b.y + 1.0e-4;
+            same += w * texelFetch(new_image, cell, 0);
+            fits += w;
+        }
+    }
+    out_image = same / fits;
     out_distance = filled_distance;
 }
