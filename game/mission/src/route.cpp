@@ -88,10 +88,53 @@ std::string set(Steerpoint& s, const core::Word& word, bool& has_altitude) {
     return std::format("'{}' is not known here", word.key.empty() ? word.value : word.key);
 }
 
-// What is wrong with the line; empty: nothing.
+// "310/20"; the direction first.
+std::optional<Wind> wind_of(std::string_view text) {
+    if (text.empty() || text == "calm") {
+        return Wind{};
+    }
+    const std::size_t slash = text.find('/');
+    if (slash == std::string_view::npos) {
+        return std::nullopt;
+    }
+    constexpr double kStrongest = 150.0;  // knots
+    const std::optional<double> from = number_within(text.substr(0, slash), 0.0, 360.0);
+    const std::optional<double> knots = number_within(text.substr(slash + 1), 0.0, kStrongest);
+    return from && knots ? std::optional{Wind{*from, *knots}} : std::nullopt;
+}
+
+// What is wrong with the value of this key; empty: nothing.
+std::string set(Flight& f, const core::Word& word) {
+    if (word.key == "takeoff") {
+        f.takeoff_s = time_of(word.value);
+        return f.takeoff_s ? "" : std::format("'{}' is no time like 18:30", word.value);
+    }
+    if (word.key == "wind") {
+        f.wind = wind_of(word.value);
+        return f.wind ? "" : std::format("'{}' is no wind like 310/20", word.value);
+    }
+    if (word.key == "stores") {
+        f.stores = word.value;
+        return "";
+    }
+    return std::format("'{}' is not known here", word.key.empty() ? word.value : word.key);
+}
+
+// What is wrong with the line `flight`; empty: nothing.
+std::string read(const std::vector<core::Word>& words, Flight& f) {
+    for (std::size_t i = 1; i < words.size(); ++i) {
+        std::string problem = set(f, words[i]);
+        if (!problem.empty()) {
+            return problem;
+        }
+    }
+    return "";
+}
+
+// What is wrong with the line of a steerpoint; empty: nothing.
 std::string read(const std::vector<core::Word>& words, bool first, Steerpoint& s) {
     if (!words[0].key.empty() || words[0].value != "steerpoint") {
-        return "a line begins with 'steerpoint'";
+        return "a line begins with 'steerpoint' or 'flight'";
     }
     const auto place = [&](std::size_t i, double most) {
         return i < words.size() && words[i].key.empty() ? number_within(words[i].value, -most, most)
@@ -123,10 +166,31 @@ std::string read(const std::vector<core::Word>& words, bool first, Steerpoint& s
     return "";
 }
 
+// Without what the file cannot hold.
+std::string writable(std::string_view value) {
+    std::string text{value};
+    std::erase_if(text, [](char c) { return c == '"' || static_cast<unsigned char>(c) < ' '; });
+    return text;
+}
+
+// What is wrong with it; empty: nothing.
+std::string add_steerpoint(const std::vector<core::Word>& words, Route& route) {
+    Steerpoint s;
+    std::string problem = read(words, route.empty(), s);
+    if (problem.empty() && route.size() == kMostSteerpoints) {
+        problem = std::format("a route has at most {} steerpoints", kMostSteerpoints);
+    }
+    if (problem.empty()) {
+        route.push_back(std::move(s));
+    }
+    return problem;
+}
+
 }  // namespace
 
-bool parse_route(std::string_view text, Route& out, std::vector<RouteError>& errors) {
-    out.clear();
+bool parse_plan(std::string_view text, Plan& out, std::vector<RouteError>& errors) {
+    out = {};
+    Route& route = out.route;
     const std::size_t errors_before = errors.size();
     std::vector<core::Word> words;
     for (int line = 1; !text.empty(); ++line) {
@@ -141,13 +205,10 @@ bool parse_route(std::string_view text, Route& out, std::vector<RouteError>& err
             if (words.empty()) {
                 continue;
             }
-            Steerpoint s;
-            problem = read(words, out.empty(), s);
-            if (problem.empty() && out.size() == kMostSteerpoints) {
-                problem = std::format("a route has at most {} steerpoints", kMostSteerpoints);
-            }
-            if (problem.empty()) {
-                out.push_back(std::move(s));
+            if (words[0].key.empty() && words[0].value == "flight") {
+                problem = read(words, out.flight);
+            } else {
+                problem = add_steerpoint(words, route);
             }
         }
         if (!problem.empty()) {
@@ -157,16 +218,16 @@ bool parse_route(std::string_view text, Route& out, std::vector<RouteError>& err
     return errors.size() == errors_before;
 }
 
-std::optional<Route> load_route(const std::filesystem::path& file, std::string& error) {
+std::optional<Plan> load_plan(const std::filesystem::path& file, std::string& error) {
     std::ifstream in{file, std::ios::binary};
     if (!in) {
         error = std::format("cannot open {}", file.string());
         return std::nullopt;
     }
     const std::string text{std::istreambuf_iterator<char>{in}, {}};
-    Route route;
+    Plan plan;
     std::vector<RouteError> errors;
-    if (!parse_route(text, route, errors)) {
+    if (!parse_plan(text, plan, errors)) {
         error.clear();
         for (const RouteError& e : errors) {
             error += std::format("{}{}:{}: {}", error.empty() ? "" : "\n", file.string(), e.line,
@@ -174,16 +235,30 @@ std::optional<Route> load_route(const std::filesystem::path& file, std::string& 
         }
         return std::nullopt;
     }
-    if (route.empty()) {
+    if (plan.route.empty()) {
         error = std::format("{}: no steerpoint in it", file.string());
         return std::nullopt;
     }
-    return route;
+    return plan;
 }
 
-std::string format_route(const Route& route) {
+std::string format_plan(const Plan& plan) {
     std::string text = "# Viper route, format 1\n";
-    for (const Steerpoint& s : route) {
+    const Flight& f = plan.flight;
+    if (f != Flight{}) {
+        text += "flight";
+        if (f.takeoff_s) {
+            text += std::format(" takeoff={}", clock_text(*f.takeoff_s));
+        }
+        if (f.wind) {
+            text += std::format(" wind={}/{}", f.wind->from_deg, f.wind->knots);
+        }
+        if (f.stores) {
+            text += std::format(" stores={}", core::quoted(*f.stores));
+        }
+        text += '\n';
+    }
+    for (const Steerpoint& s : plan.route) {
         text += std::format("steerpoint {} {} alt={}", s.lat_deg, s.lon_deg, s.altitude_ft);
         if (s.speed_kt) {
             text += std::format(" speed={}", *s.speed_kt);
@@ -212,17 +287,23 @@ std::string set_value(Steerpoint& s, std::string_view key, std::string_view valu
         changed.time_s.reset();
     }
     if (!value.empty() || (!speed && key != "time")) {
-        // Quotes cannot be written to the file.
-        std::string text{value};
-        std::erase_if(text, [](char c) { return c == '"' || static_cast<unsigned char>(c) < ' '; });
         bool has_altitude = false;
-        std::string problem = set(changed, {std::string{key}, std::move(text)}, has_altitude);
+        std::string problem = set(changed, {std::string{key}, writable(value)}, has_altitude);
         if (!problem.empty()) {
             return problem;
         }
     }
     s = std::move(changed);
     return "";
+}
+
+std::string set_value(Flight& f, std::string_view key, std::string_view value) {
+    Flight changed = f;
+    std::string problem = set(changed, {std::string{key}, writable(value)});
+    if (problem.empty()) {
+        f = std::move(changed);
+    }
+    return problem;
 }
 
 std::string clock_text(double seconds) {

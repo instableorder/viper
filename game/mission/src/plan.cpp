@@ -96,6 +96,16 @@ std::string PlanEditor::change(std::string_view key, std::string_view value) {
     return problem;
 }
 
+std::string PlanEditor::change_flight(std::string_view key, std::string_view value) {
+    Flight changed = now_.plan.flight;
+    std::string problem = set_value(changed, key, value);
+    if (problem.empty() && changed != now_.plan.flight) {
+        begin_change();
+        now_.plan.flight = std::move(changed);
+    }
+    return problem;
+}
+
 void PlanEditor::replace(Plan plan) {
     begin_change();
     now_ = {.plan = std::move(plan)};

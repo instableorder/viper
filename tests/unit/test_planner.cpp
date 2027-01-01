@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 
@@ -41,9 +42,10 @@ constexpr auto kDelete = Rml::Input::KI_DELETE;
 
 mission::Route example() {
     std::string error;
-    return mission::load_route(std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route",
-                               error)
-        .value_or(mission::Route{});
+    return mission::load_plan(std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route",
+                              error)
+        .value_or(mission::Plan{})
+        .route;
 }
 
 fight::Start with_route(mission::Route route) {
@@ -54,8 +56,9 @@ fight::Start with_route(mission::Route route) {
 
 // The planner, opened.
 struct Desk : Rig {
-    explicit Desk(const Window& window = kUsual, const fight::Start& common = {})
-        : Rig(window, common) {
+    explicit Desk(const Window& window = kUsual, const fight::Start& common = {},
+                  const std::filesystem::path& plans = {})
+        : Rig(window, common, plans) {
         menu.show_planner();
         settle();
     }
@@ -299,19 +302,19 @@ VIPER_TEST("planner: a time that cannot be met is marked, with the earliest that
     Desk desk{kUsual, with_route(example())};
     desk.menu.planner()->wait_for_check();
     desk.settle();
-    CHECK(desk.find("stpt.bad").empty());
+    CHECK(desk.find(".speed.bad").empty());
     CHECK(desk.find(".remarks.bad").empty());
     desk.click(desk.middle_of("stpt .time", 8));
     desk.write("18:41");
     (void)desk.press({kEnter});
     desk.menu.planner()->wait_for_check();
     desk.settle();
-    CHECK(desk.find("stpt.bad").size() == 7);
+    CHECK(desk.find(".speed.bad").size() == 7);
     CHECK(desk.find(".remarks.bad p").size() == 2);
     desk.click(desk.middle_of(".keys key", 3));  // Undo
     desk.menu.planner()->wait_for_check();
     desk.settle();
-    CHECK(desk.find("stpt.bad").empty());
+    CHECK(desk.find(".speed.bad").empty());
 }
 
 VIPER_TEST(
@@ -334,7 +337,7 @@ VIPER_TEST(
 }
 
 VIPER_TEST("planner: the newest plan is the one that is checked") {
-    app::PlanCheck check{VIPER_DATA_DIR};
+    app::PlanCheck check{VIPER_DATA_DIR, kTheatre};
     CHECK(!check.take());
     for (std::uint64_t i = 1; i <= 20; ++i) {
         check.ask({i, example(), {}});
@@ -350,7 +353,7 @@ VIPER_TEST("planner: a planned flight begins where and when the plan says") {
     const std::filesystem::path data{VIPER_DATA_DIR};
     fight::Start common = with_route({});
     common.bandit = fight::Setup{};
-    const mission::Plan plan{example()};
+    const mission::Plan plan{example(), {}};
     const auto begin = [&](const std::optional<std::size_t>& at) {
         const app::Departure d = app::planned_flight(common, plan, at, nullptr);
         sim::World world{1};
@@ -384,4 +387,156 @@ VIPER_TEST("planner: a planned flight begins where and when the plan says") {
     // The first steerpoint is the runway's, and so is one that there is not.
     CHECK(begin(0).second == 2);
     CHECK(begin(99).second == 2);
+}
+
+VIPER_TEST("planner: take-off time and wind are typed, stores are picked") {
+    for (const Window& window : {kUsual, kSmall}) {
+        Desk desk{window, with_route(example())};
+        const auto plan = [&desk]() -> const mission::Plan& { return desk.menu.planner()->plan(); };
+        desk.click(desk.middle_of("#takeoff", 0));
+        desk.settle();
+        CHECK(desk.field_is_over("#takeoff", 0));
+        desk.write("1815");
+        (void)desk.press({kTab});
+        CHECK(plan().flight.takeoff_s == (18 * 60 + 15) * 60);
+        CHECK(desk.find("stpt .time")[0]->GetInnerRML() == "18:15:00");
+        CHECK(desk.field_is_over("#wind", 0));
+        desk.write("31020");
+        (void)desk.press({kEnter});
+        desk.settle();
+        CHECK((plan().flight.wind == mission::Wind{310.0, 20.0}));
+        CHECK(desk.text_of("#wind") == "310/20");
+
+        desk.click(desk.middle_of("#wind", 0));
+        desk.settle();
+        desk.write("north");
+        (void)desk.press({kEnter});
+        CHECK(desk.find("#field.wrong").size() == 1);
+        (void)desk.press({kEsc});
+        desk.settle();
+        CHECK(desk.text_of("#wind") == "310/20");
+
+        desk.click(desk.middle_of("#stores", 0));
+        desk.settle();
+        CHECK(desk.find("#choices key").size() == 6);
+        // Keys are for the list now, and not for the steerpoints below it.
+        CHECK(desk.press({kDelete, kDown, kDown, kEnter}) == Choice::None);
+        desk.settle();
+        CHECK(desk.route().size() == 14);
+        CHECK(desk.find("#choices").empty());
+        CHECK(plan().flight.stores == "kestrel,kestrel,-,-,-,-,-,kestrel,kestrel");
+        CHECK(desk.text_of("#stores") == "4 Kestrel");
+        desk.click(desk.middle_of("#stores", 0));
+        desk.settle();
+        CHECK(desk.press({kEsc}) == Choice::None);  // closes the list, not the planner
+        CHECK(desk.find("#choices").empty());
+        desk.ctrl(Rml::Input::KI_Z);
+        CHECK(desk.text_of("#stores") == "Clean");
+
+        const app::Departure d = app::planned_flight({}, plan(), std::nullopt, nullptr);
+        CHECK(d.start.spawn.wind_kt == 20.0);
+        CHECK(d.line.time == "18:15");
+    }
+}
+
+VIPER_TEST("planner: a plan is saved under a name, and loaded again as it was") {
+    const std::filesystem::path plans =
+        std::filesystem::temp_directory_path() / "viper_test_planner_plans";
+    std::filesystem::remove_all(plans);
+    {
+        Desk desk{kSmall, with_route(example()), plans};
+        // A copy: it changes.
+        const auto plan = [&desk]() -> mission::Plan { return desk.menu.planner()->plan(); };
+        const auto save_as = [&desk](const char* name) {
+            desk.click(desk.middle_of(".top key", 1));
+            desk.settle();
+            CHECK(desk.field_is_over("#plan", 0));
+            desk.write(name);
+            (void)desk.press({kEnter});
+            desk.settle();
+        };
+        CHECK(desk.text_of("#plan") == "Mission planner");
+        desk.click(desk.middle_of("#wind", 0));
+        desk.settle();
+        desk.write("310/20");
+        (void)desk.press({kEnter});
+        desk.settle();
+        save_as("../Red: \"Flag\" 1");
+        CHECK(std::filesystem::exists(plans / "Red Flag 1.route"));
+        CHECK(desk.text_of("#plan") == "Red Flag 1");
+        const mission::Plan first = plan();
+        (void)desk.press({kInsert});
+        desk.settle();
+        CHECK(desk.text_of("#plan") == "Red Flag 1 *");
+        desk.menu.planner()->keep_as_last_flown();
+
+        // Another name is another file. That of a plan that is there asks first.
+        save_as("second");
+        const mission::Plan second = plan();
+        save_as("Red Flag 1");
+        CHECK(desk.menu.typing());
+        CHECK(desk.find(".message").size() == 1);
+        std::string error;
+        CHECK(mission::load_plan(plans / "Red Flag 1.route", error) == first);
+        // To click elsewhere is no yes.
+        desk.click(desk.middle_of("stpt .number", 1));
+        desk.settle();
+        CHECK(!desk.menu.typing());
+        CHECK(mission::load_plan(plans / "Red Flag 1.route", error) == first);
+        save_as("Red Flag 1");
+        (void)desk.press({kEnter});
+        desk.settle();
+        CHECK(mission::load_plan(plans / "Red Flag 1.route", error) == second);
+
+        desk.click(desk.middle_of(".top key", 0));
+        desk.settle();
+        const Rml::ElementList list = desk.find("#choices key");
+        CHECK(list.size() == 4);
+        CHECK(list.size() == 4 && list[0]->GetInnerRML() == "Last flown" &&
+              list[3]->GetInnerRML() == "ranges (example)");
+        desk.click(desk.middle_of("#choices key", 3));
+        desk.settle();
+        CHECK(plan().route == example());
+        CHECK((plan().flight.wind == mission::Wind{310.0, 20.0}));  // the file does not say
+        CHECK(desk.text_of("#plan") == "Mission planner");
+        desk.ctrl(Rml::Input::KI_Z);  // loading can be taken back
+        CHECK(plan() == second);
+        std::ofstream{plans / "broken.route"} << "steerpoint\n";
+        std::ofstream{plans / "odd.route"} << "flight stores=x\nsteerpoint 36 -115 alt=1\n";
+        for (const std::size_t at : {std::size_t{2}, std::size_t{3}}) {
+            desk.click(desk.middle_of(".top key", 0));
+            desk.settle();
+            desk.click(desk.middle_of("#choices key", at));
+            desk.settle();
+            CHECK(desk.find(".message").size() == 1);
+            CHECK(plan() == second);
+        }
+    }
+    {
+        Desk desk{kUsual};  // without a folder
+        CHECK(desk.find(".top key").size() == 1);
+    }
+    std::filesystem::remove_all(plans);
+}
+
+VIPER_TEST("planner: the strip shows the ground, and a leg that leads into it is marked") {
+    // Around the small theatre the ground is close to sea level.
+    Desk desk{kUsual, with_route(example())};
+    desk.menu.planner()->wait_for_check();
+    desk.settle();
+    CHECK(desk.find("#strip mark.number.on").size() == 1);
+    CHECK(desk.find("#strip mark.feet").size() >= 3);
+    CHECK(desk.find("#strip mark.miles").size() >= 3);
+    CHECK(desk.find(".alt.bad").empty());
+    CHECK(desk.find(".remarks.bad").empty());
+    for (const std::size_t at : {std::size_t{4}, std::size_t{5}}) {
+        desk.click(desk.middle_of("stpt .alt", at));
+        desk.write("-500");
+        (void)desk.press({kEnter});
+        desk.settle();
+    }
+    desk.menu.planner()->wait_for_check();
+    desk.settle();
+    CHECK(desk.find(".alt.bad").size() == 3);  // to 5, to 6, and from there
+    CHECK(desk.find(".remarks.bad .warning").size() >= 3);
 }

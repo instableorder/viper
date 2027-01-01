@@ -104,7 +104,9 @@
 //                          --load, --fight, --record, --acmi, --vr, --paused, and everything
 //                          that is a camera, a viewer or a run with nobody there
 //     --route FILE         load a route (viper/mission/route.hpp) into the jet, for every flight
-//                          of the menu, or with --fly for the one that begins at once
+//                          of the menu, or with --fly for the one that begins at once. If it
+//                          names take-off time, wind and stores, they hold too; options
+//                          behind it change them
 //     --menu               begin in the main menu, also with --record, --acmi, --paused,
 //                          --screenshot or --self-test (which then goes through the menus)
 //     --cockpit FILE       a cockpit model (.glb) in place of the code placeholder:
@@ -281,6 +283,7 @@
 #include <viper/fight/fight.hpp>
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/flight/route_check.hpp>
 #include <viper/fm/f16_stores.hpp>
 #include <viper/input/mapper.hpp>
 #include <viper/input/sdl_input.hpp>
@@ -781,12 +784,23 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
             }
         } else if (a == "--route") {
             std::string error;
-            const auto route = viper::mission::load_route(value(), error);
-            if (!route) {
+            const auto plan = viper::mission::load_plan(value(), error);
+            flight::Spawn begin;
+            begin.epoch_days = o.utc_days;
+            begin.wind_from_deg = o.wind[0];
+            begin.wind_kt = o.wind[1];
+            begin.loadout = o.loadout;
+            if (plan) {
+                error = flight::set_conditions(begin, plan->flight);
+            }
+            if (!plan || !error.empty()) {
                 std::fprintf(stderr, "%s\n", error.c_str());
                 return false;
             }
-            o.route = *route;
+            o.route = plan->route;
+            o.utc_days = begin.epoch_days;
+            o.wind = {begin.wind_from_deg, begin.wind_kt};
+            o.loadout = begin.loadout;
         } else if (a == "--fight") {
             o.fight = true;
         } else if (a == "--bandit") {
@@ -1520,9 +1534,9 @@ int main(int argc, char** argv) {
         for (const viper::app::Departure& d : offered) {
             schedule.push_back(d.line);
         }
-        menu =
-            std::make_unique<viper::app::Menu>(*screens->context(), o.data_dir, std::move(schedule),
-                                               theatre_dir, start_of(o, environment.get()));
+        menu = std::make_unique<viper::app::Menu>(
+            *screens->context(), o.data_dir, std::move(schedule), theatre_dir,
+            start_of(o, environment.get()), platform::config_dir() / "plans");
     }
     if (menu && !menu->ok()) {
         menu.reset();
@@ -1755,7 +1769,8 @@ int main(int argc, char** argv) {
                 break;
             case Choice::Plan: menu->show_planner(); break;
             case Choice::FlyPlan: {
-                const viper::app::Planner& planner = *menu->planner();
+                viper::app::Planner& planner = *menu->planner();
+                planner.keep_as_last_flown();
                 planned = viper::app::planned_flight(start_of(o, environment.get()), planner.plan(),
                                                      planner.in_the_air_at(), environment.get());
                 VIPER_LOG_INFO("app", "planned flight: {}, {}", planned->line.mission,

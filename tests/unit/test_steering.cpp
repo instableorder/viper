@@ -235,9 +235,9 @@ VIPER_TEST("steering: whoever follows it flies the example route") {
     constexpr double kBreakout = fm::F16Flcs::kRollBreakout / fm::F16Flcs::kRollForce;
     std::string error;
     const mission::Route route =
-        mission::load_route(std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route",
-                            error)
-            .value_or(mission::Route{});
+        mission::load_plan(std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route", error)
+            .value_or(mission::Plan{})
+            .route;
     CHECK(route.size() == 14);
     fm::F16 jet{fm::F16Data::load(fmtest::data_fm())};
     const fm::Atmosphere air;
@@ -281,16 +281,16 @@ VIPER_TEST("steering: whoever follows it flies the example route") {
 VIPER_TEST("route: a file with an error says where, one without steerpoints too") {
     const std::filesystem::path folder = std::filesystem::path{VIPER_DATA_DIR} / "routes";
     std::string error;
-    const auto route = mission::load_route(folder / "ranges.route", error);
-    CHECK(route.has_value() && route->size() == 14 && error.empty());
-    CHECK(!mission::load_route(folder / "none.route", error).has_value());
+    const auto plan = mission::load_plan(folder / "ranges.route", error);
+    CHECK(plan.has_value() && plan->route.size() == 14 && error.empty());
+    CHECK(!mission::load_plan(folder / "none.route", error).has_value());
     CHECK(error.starts_with("cannot open "));
 
     const std::filesystem::path file =
         std::filesystem::temp_directory_path() / "viper_test_steering.route";
     const auto load = [&](const char* text) {
         std::ofstream{file} << text;
-        const bool good = mission::load_route(file, error).has_value();
+        const bool good = mission::load_plan(file, error).has_value();
         std::filesystem::remove(file);
         return good;
     };

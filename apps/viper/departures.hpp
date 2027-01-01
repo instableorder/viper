@@ -54,7 +54,8 @@ struct Departure {
                                                 const fight::Setup& bandit,
                                                 const terrain::EnvironmentService* ground);
 
-// What the planner begins with: the route of `common`, or Nellis alone.
+// What the planner begins with: the route of `common`, or Nellis alone, with its time, wind and
+// stores.
 [[nodiscard]] mission::Plan first_plan(const fight::Start& common);
 
 // The flight of a plan; the rest as `common` has it. It begins on the runway, or in the air at

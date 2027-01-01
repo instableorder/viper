@@ -209,6 +209,7 @@ key {
 /* One of many, or a choice that is on: <key class="quiet on">. */
 key.quiet { padding: 5dp 12dp; background-color: #00000000; border: 1dp var(--night-soft); font-family: Barlow; font-weight: 600; font-size: 16dp; line-height: 20dp; }
 key.quiet.on { background-color: var(--ink); border-color: var(--night-line); }
+key.quiet.on:hover, key.quiet.on:focus-visible { background-color: var(--night-line); }
 key.off { color: var(--night-soft); }
 key:hover, key:focus-visible { background-color: var(--night-line); color: var(--night); }
 
@@ -226,6 +227,13 @@ mark.leg { width: 120dp; height: 22dp; margin: -11dp 0 0 -60dp; text-align: cent
 mark.leg div { height: 22dp; }
 mark.waypoint { width: 120dp; margin: -11dp 0 0 -60dp; text-align: center; font-weight: 700; color: var(--paper-high); font-effect: outline(2dp #0b0f24); }
 mark.waypoint.on { color: var(--go); }
+
+/* --- A route from the side (viper/ui/profile_element.hpp). ---------------------------- */
+profile { display: block; }
+profile mark.number { width: 60dp; margin-left: -30dp; text-align: center; }
+profile mark.number.on { font-weight: 700; color: var(--go); }
+profile mark.feet { width: 68dp; margin-top: -11dp; text-align: right; }
+profile mark.miles { width: 80dp; margin-left: -40dp; text-align: center; }
 
 mark.start, mark.bandit { width: 0; height: 0; }
 mark .sign { position: absolute; }

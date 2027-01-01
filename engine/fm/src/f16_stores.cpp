@@ -80,6 +80,15 @@ std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text)
     return out;
 }
 
+std::string format_loadout(const std::array<Store, kStations>& loadout) {
+    std::string text;
+    for (const Store store : loadout) {
+        text += text.empty() ? "" : ",";
+        text += store == Store::kNone ? "-" : store_name(store);
+    }
+    return text;
+}
+
 StoreDrag store_drag(const F16StoresData& data, const StoresState& loaded, double mach) noexcept {
     StoreDrag out;
     for (std::size_t i = 0; i < kStations; ++i) {

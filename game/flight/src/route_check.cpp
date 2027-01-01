@@ -1,4 +1,5 @@
 #include <viper/flight/route_check.hpp>
+#include <viper/fm/f16_stores.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -103,6 +104,30 @@ std::string_view problem_text(fm::Needs needs) {
 double seconds_of_day(const Spawn& spawn) noexcept {
     const double days = spawn.epoch_days + 0.5;  // the epoch counts from noon
     return std::round((days - std::floor(days)) * 86'400.0);
+}
+
+mission::Flight conditions(const Spawn& spawn) {
+    return {.takeoff_s = static_cast<int>(seconds_of_day(spawn)),
+            .wind = mission::Wind{spawn.wind_from_deg, spawn.wind_kt},
+            .stores = fm::format_loadout(spawn.loadout)};
+}
+
+std::string set_conditions(Spawn& spawn, const mission::Flight& flight) {
+    if (flight.stores) {
+        const auto loadout = fm::parse_loadout(*flight.stores);
+        if (!loadout) {
+            return std::format("'{}' are no stores for stations 1 to 9", *flight.stores);
+        }
+        spawn.loadout = *loadout;
+    }
+    if (flight.wind) {
+        spawn.wind_from_deg = flight.wind->from_deg;
+        spawn.wind_kt = flight.wind->knots;
+    }
+    if (flight.takeoff_s) {
+        spawn.epoch_days += (*flight.takeoff_s - seconds_of_day(spawn)) / 86'400.0;
+    }
+    return "";
 }
 
 RouteCheck check_route(const mission::Route& route, const Spawn& spawn,

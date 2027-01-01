@@ -25,9 +25,9 @@ bool near(double a, double b, double tolerance) {
 }
 
 std::vector<mission::RouteError> errors_of(std::string_view text) {
-    Route route;
+    mission::Plan plan;
     std::vector<mission::RouteError> errors;
-    CHECK(mission::parse_route(text, route, errors) == errors.empty());
+    CHECK(mission::parse_plan(text, plan, errors) == errors.empty());
     return errors;
 }
 
@@ -58,17 +58,31 @@ VIPER_TEST("route: a file goes there and back") {
         "steerpoint 36.5 -114.9 alt=12000 speed=350 name=\"First turn\"  # climb\n"
         "steerpoint 37.22 -116.7 alt=16000 kind=initial\n"
         "steerpoint 36.97 -116.6 alt=14000 time=18:50 kind=target name=TARGET";
-    Route route;
+    mission::Plan plan;
     std::vector<mission::RouteError> errors;
-    CHECK(mission::parse_route(kText, route, errors));
+    CHECK(mission::parse_plan(kText, plan, errors));
+    const Route& route = plan.route;
     CHECK(route.size() == 4);
     CHECK(route[1].name == "First turn");
     CHECK(route[1].speed_kt == 350.0);
     CHECK(route[2].kind == Steerpoint::Kind::Initial);
     CHECK(route[3].time_s == at(18, 50));
-    Route again;
-    CHECK(mission::parse_route(mission::format_route(route), again, errors));
-    CHECK(again == route);
+    CHECK(plan.flight == mission::Flight{});
+    mission::Plan again;
+    CHECK(mission::parse_plan(mission::format_plan(plan), again, errors));
+    CHECK(again == plan);
+
+    const std::string with_flight =
+        "flight takeoff=06:15 wind=310/20.5 stores=-,kestrel,-,-,-,-,-,kestrel,-\n" +
+        std::string{kText};
+    CHECK(mission::parse_plan(with_flight, plan, errors));
+    CHECK(plan.flight.takeoff_s == at(6, 15));
+    CHECK((plan.flight.wind == mission::Wind{310.0, 20.5}));
+    CHECK(plan.flight.stores == "-,kestrel,-,-,-,-,-,kestrel,-");
+    CHECK(mission::parse_plan(mission::format_plan(plan), again, errors));
+    CHECK(again == plan);
+    CHECK(mission::parse_plan("flight wind=calm", plan, errors));
+    CHECK(plan.flight.wind == mission::Wind{} && !plan.flight.takeoff_s && !plan.flight.stores);
 }
 
 VIPER_TEST("route: a mistake is reported with its line, the rest is read") {
@@ -79,7 +93,9 @@ VIPER_TEST("route: a mistake is reported with its line, the rest is read") {
           "steerpoint 36 -115 alt=1000 speed=0", "steerpoint 36 -115 alt=1000 time=24:00",
           "steerpoint 36 -115 alt=1000 time=1850",
           "steerpoint 36 -115 alt=1000 time=18:50 speed=400", "steerpoint 36 -115 alt=1000 kind=ip",
-          "steerpoint 36 -115 alt=1000 mach=2", "steerpoint 36 -115 alt=1000 name=\"x"}) {
+          "steerpoint 36 -115 alt=1000 mach=2", "steerpoint 36 -115 alt=1000 name=\"x",
+          "flight takeoff=630", "flight wind=310", "flight wind=400/10", "flight wind=310/400",
+          "flight fuel=1"}) {
         const std::vector<mission::RouteError> errors =
             errors_of(std::format("{}{}\n{}", kFirst, bad, "steerpoint 37 -115 alt=1000"));
         CHECK(errors.size() == 1);
