@@ -430,6 +430,7 @@ set_tests_properties(headless_fight_load PROPERTIES
 # The same with wingmen: only the files bring them.
 add_test(NAME headless_wingman_record
   COMMAND viper_headless --world flight --no-terrain --altitude 6096 --tas 206 --wingman 2 --fight
+          --route ${PROJECT_SOURCE_DIR}/data/routes/ranges.route
           --seconds 6 --record ${CMAKE_BINARY_DIR}/wingman.vrec --acmi ${CMAKE_BINARY_DIR}/wingman.acmi)
 set_tests_properties(headless_wingman_record PROPERTIES FIXTURES_SETUP wingman_recording)
 add_test(NAME headless_wingman_replay

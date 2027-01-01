@@ -388,6 +388,8 @@ VIPER_TEST("planner: a planned flight begins where and when the plan says") {
     CHECK(parked.data.weight_on_wheels && second == 2);
 
     const mission::Timetable table = mission::timetable(plan.route, 18.5 * 3600.0);
+    const app::Departure late = app::planned_flight(common, plan, 7, nullptr);
+    CHECK(std::abs(late.start.flown_s - table.legs[6].arrival_s) < 0.1);
     for (const std::size_t at : {std::size_t{1}, std::size_t{7}, std::size_t{13}}) {
         const auto [jet, next] = begin(at);
         const mission::Steerpoint& s = plan.route[at];

@@ -186,8 +186,9 @@
 //     --bandit NM,FT,BEHAVIOUR  bandit range ahead, altitude and behaviour
 //                          (straight, weave or fight; default 25,20000,fight)
 //     --wingman [N]        1 to 3 AI pilots beside you, with the same jet and stores, in every
-//                          flight that starts in the air. For now they hold the heading,
-//                          altitude and speed they begin with
+//                          flight that starts in the air. They fly the route, or without
+//                          one hold the heading, altitude and speed they begin with; they
+//                          do not know you yet
 //     --bandit-model FILE  draw bandits and wingmen with this glTF model (default
 //                          <cache dir>/models/f16c.glb if built; "none": not drawn)
 //     --model FILE         view a glTF model (.glb/.gltf): it hangs in the sky and the

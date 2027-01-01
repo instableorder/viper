@@ -1,6 +1,7 @@
-// AI pilots. Ten times a second each looks at its task and its jet and decides where to go
-// (pilot.cpp); steer.hpp makes lift and load of that, and flight::Manoeuvre on the jet's entity
-// takes them to the stick. In between ground.hpp sees to it that the jet stays clear of the ground.
+// AI pilots. Ten times a second, one after the other, each looks at its task and its jet and
+// decides where to go (pilot.cpp); steer.hpp makes lift and load of that, and flight::Manoeuvre on
+// the jet's entity takes them to the stick. In between ground.hpp sees to it that the jet stays
+// clear of the ground.
 //
 // Their tasks: to hold a track, an altitude and a speed, or to fly the route in their own
 // navigation computer (avionics/navigation.hpp). They see nothing but their own jet and the ground.

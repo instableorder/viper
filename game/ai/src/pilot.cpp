@@ -28,8 +28,12 @@ constexpr double kRadPerDeg = 0.017453292519943295;
 constexpr double kFoot = 0.3048;           // m
 constexpr double kMile = 1852.0;           // m
 constexpr double kKnot = 1852.0 / 3600.0;  // m/s
-constexpr double kThinkSeconds =
-    sim::kTickSeconds * sim::kGroupDivisor[static_cast<std::size_t>(sim::RateGroup::Tactical)];
+// Each pilot decides at the rate of the Tactical group, but not all on the same tick: a decision
+// over terrain takes ten times as long as flying a tick.
+constexpr std::uint64_t kTurns = 10;
+constexpr sim::RateGroup kGroup = sim::RateGroup::Systems;
+constexpr sim::Tick kGroupTicks = sim::kGroupDivisor[static_cast<std::size_t>(kGroup)];
+constexpr double kThinkSeconds = sim::kTickSeconds * static_cast<double>(kGroupTicks * kTurns);
 
 std::uint64_t fingerprint_of(const std::map<std::string, double>& values) {
     std::uint64_t h = 0xcbf29ce484222325ULL;  // FNV-1a
@@ -280,7 +284,7 @@ PilotData PilotData::load(const std::filesystem::path& ai_dir) {
 Pilots::Pilots(sim::World& world, flight::Flight& flight, const std::filesystem::path& data_dir)
     : flight_(flight), data_(PilotData::load(data_dir / "ai")) {
     world.ecs().register_component<Pilot>();
-    world.add_system(sim::RateGroup::Tactical, "ai.pilots", [this](sim::World& w) { think(w); });
+    world.add_system(kGroup, "ai.pilots", [this](sim::World& w) { think(w); });
     world.on_loaded([this](sim::World& w) {
         w.ecs().each<Pilot>([&](sim::Entity, const Pilot& p) {
             if (p.data != data_.fingerprint) {
@@ -334,9 +338,13 @@ void Pilots::fly_route(sim::World& world, const world::Environment& env, sim::En
 
 void Pilots::think(sim::World& world) const {
     const world::Environment& env = flight_.environment();
+    const std::uint64_t turn = world.tick() / kGroupTicks;
     world.ecs().each<Pilot, flight::Manoeuvre, world::Kinematics>(
         [&](sim::Entity e, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k) {
             const sim::SimId id = world.ecs().sim_id(e);
+            if ((id.value + turn) % kTurns != 0) {
+                return;
+            }
             const fm::FlightData air = flight_.jet(id).flight_data(env.atmosphere());
             const Flying now = flying_of(k, air, env);
             avionics::NavigationState* const nav =
