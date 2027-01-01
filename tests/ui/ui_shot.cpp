@@ -1,8 +1,8 @@
 // viper_ui_shot: the UI's screens as pictures, without a GPU or a window.
 //
-//   viper_ui_shot DATA_DIR OUT_DIR [DOCUMENT.rml...]
+//   viper_ui_shot DATA_DIR THEATRE_DIR OUT_DIR [DOCUMENT.rml...]
 //
-// Draws the game's menus with example data, and the documents named, 1920 x
+// Draws the game's menus with example data, the map of the theatre, and the documents named, 1920 x
 // 1080, to OUT_DIR/ui-<name>.png. Fails (exit 1) if RmlUi complains about
 // anything, if a document has text that RmlUi drops without a word, if one needs
 // what the game's renderer cannot draw (soft_render.hpp), or if a document in
@@ -10,6 +10,7 @@
 #include "menu.hpp"
 #include "soft_render.hpp"
 
+#include <viper/map/relief.hpp>
 #include <viper/ui/ui.hpp>
 
 #include <RmlUi/Core.h>
@@ -17,6 +18,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -117,13 +119,25 @@ private:
     bool ok_ = true;
 };
 
-void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::path& data) {
+// The map draws what is painted, so wait for it: first for the tiles that are asked for once it
+// has its size, then until all of them are taken over.
+void settle(Rml::Context& context, viper::map::Relief& relief) {
+    constexpr int kUpdates = 40;
+    for (int i = 0; i < kUpdates; ++i) {
+        context.Update();
+        relief.wait();
+    }
+}
+
+void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::path& data,
+                 viper::map::Relief& relief) {
     viper::app::Menu menu{
         context,
         data,
         {{"18:30", "VIPER 11", "LOCAL", "RUNWAY 03L", "CLEAN"},
          {"18:30", "VIPER 21", "NORTH RANGES", "AIR, 20,000 FT", "CLEAN"},
-         {"18:30", "VIPER 31", "INTERCEPT, 1 V 1", "AIR, 20,000 FT", "2 KESTREL"}}};
+         {"18:30", "VIPER 31", "INTERCEPT, 1 V 1", "AIR, 20,000 FT", "2 KESTREL"}},
+        &relief};
     menu.show_main();
     camera.shoot("main_menu");
     menu.show_main("data/fm/stores/kestrel.csv cannot be read");
@@ -132,12 +146,28 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     camera.shoot("pause");
     menu.show_cover();
     camera.shoot("cover");
+    menu.show_main();
+    menu.show_map();
+    context.ProcessMouseMove(kWidth / 3, kHeight / 3, 0);
+    settle(context, relief);
+    menu.show_position(menu.under_mouse(), 1091.0);
+    camera.shoot("map");
+    context.ProcessMouseWheel(-6.0F, 0);
+    settle(context, relief);
+    menu.show_position(menu.under_mouse(), 1091.0);
+    camera.shoot("map-closer");
 }
 
-int run(const std::filesystem::path& data, const std::filesystem::path& out,
-        const std::vector<std::filesystem::path>& documents) {
+int run(const std::filesystem::path& data, const std::filesystem::path& theatre,
+        const std::filesystem::path& out, const std::vector<std::filesystem::path>& documents) {
     std::filesystem::create_directories(out);
 
+    std::string error;
+    const std::unique_ptr<viper::map::Relief> relief = viper::map::Relief::open(theatre, error);
+    if (relief == nullptr) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
     // Both outlive RmlUi.
     Complaints complaints;
     viper::tests::SoftRender render{kWidth, kHeight};
@@ -151,7 +181,7 @@ int run(const std::filesystem::path& data, const std::filesystem::path& out,
     Rml::Context* const context = Rml::CreateContext("shot", {kWidth, kHeight});
     if (context != nullptr) {
         Camera camera{*context, render, out};
-        shoot_menus(*context, camera, data);
+        shoot_menus(*context, camera, data, *relief);
         for (const std::filesystem::path& d : documents) {
             Rml::ElementDocument* const document = context->LoadDocument(d.string());
             if (document == nullptr) {
@@ -178,12 +208,12 @@ int run(const std::filesystem::path& data, const std::filesystem::path& out,
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 3) {
-        std::fprintf(stderr, "usage: %s DATA_DIR OUT_DIR [DOCUMENT.rml...]\n", argv[0]);
+    if (argc < 4) {
+        std::fprintf(stderr, "usage: %s DATA_DIR THEATRE_DIR OUT_DIR [DOCUMENT.rml...]\n", argv[0]);
         return 2;
     }
     try {
-        return run(argv[1], argv[2], {argv + 3, argv + argc});
+        return run(argv[1], argv[2], argv[3], {argv + 4, argv + argc});
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
         return 2;

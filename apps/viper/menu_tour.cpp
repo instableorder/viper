@@ -19,6 +19,7 @@ struct Key {
 
 constexpr SDL_Keycode kEsc = SDLK_ESCAPE;
 constexpr SDL_Keycode kEnter = SDLK_RETURN;
+constexpr SDL_Keycode kUp = SDLK_UP;
 constexpr SDL_Keycode kDown = SDLK_DOWN;
 constexpr SDL_Keycode kRight = SDLK_RIGHT;
 
@@ -38,6 +39,7 @@ constexpr Key kKeys[] = {
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
     // The one in the air. A developer's panel has the keys until the pause menu opens, and must not
     // get them back after the controls. End the flight.
@@ -48,6 +50,7 @@ constexpr Key kKeys[] = {
     {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
     {Screen::Pause, kEsc},
+    {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
@@ -63,9 +66,23 @@ constexpr Key kKeys[] = {
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
     {Screen::Pause, kDown},
+    {Screen::Pause, kDown},
     {Screen::Pause, kEnter},
+    // The map: closer, to the east, and back. From the first flight, because what is to the right
+    // of the others depends on the window's size.
+    {Screen::Main, kUp},
+    {Screen::Main, kUp},
+    {Screen::Main, kRight},
+    {Screen::Main, kDown},
+    {Screen::Main, kEnter},
+    {Screen::Map, SDLK_KP_PLUS},
+    {Screen::Map, SDLK_KP_PLUS},
+    {Screen::Map, kRight},
+    {Screen::Map, SDLK_KP_MINUS},
+    {Screen::Map, kEsc},
     // Exit.
     {Screen::Main, kRight},
+    {Screen::Main, kDown},
     {Screen::Main, kDown},
     {Screen::Main, kRight},
     {Screen::Main, kEnter},

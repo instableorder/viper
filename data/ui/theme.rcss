@@ -1,7 +1,19 @@
-/* The colours, and nothing else. Neutral, slightly warm greys, as the panels
-   of the cockpit model. There is no accent colour: selected means lit. Green
-   and amber only light up when they mean what they mean in the jet. */
+/* The colours, and nothing else. The rules are in engine/ui/README.md. */
 body {
+    /* Paper and night. */
+    --paper: #e8e3d7;        /* the desk */
+    --paper-high: #f5f2ea;   /* what lies on it; lettering at night */
+    --paper-low: #d6d0c1;
+    --ink: #2b2e83;          /* lettering on paper, and what is selected */
+    --ink-deep: #1b1d57;
+    --text: #34365a;         /* longer text on paper */
+    --muted: #7c7e98;
+    --night: #0b0f24;        /* the window with the map */
+    --night-line: #8f9bff;   /* its lines and names */
+    --night-text: #c5caf5;
+    --go: #f2a31b;           /* the one thing to do, what is selected, the enemy */
+
+    /* The jet's panels: the screens that are not in the new look yet. */
     --black: #0b0b0a;        /* windows, and the gaps between bays */
     --console: #262523;      /* the panels' paint */
     --edge-light: #42403c;   /* upper and left edge of what stands out */

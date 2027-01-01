@@ -1,0 +1,362 @@
+#include <viper/ui/map_element.hpp>
+
+#include <RmlUi/Core.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <format>
+#include <utility>
+
+namespace viper::ui {
+
+namespace {
+
+constexpr std::size_t kMostPictures = 128;  // 1 MB each; a 4K window shows up to 90
+constexpr std::size_t kPicturesPerFrame = 4;
+constexpr double kKeyZoom = 1.5;
+constexpr double kWheelZoom = 1.25;  // per notch
+constexpr double kKeyPan = 0.125;    // of the map's size
+
+constexpr float kGridWidth = 1.0F;    // px
+constexpr float kRunwayWidth = 3.0F;  // dp
+const Rml::Colourb kGridColour{109, 118, 196, 95};
+const Rml::Colourb kRunwayColour{245, 242, 234};
+
+constexpr std::array kEvents{Rml::EventId::Mousemove,   Rml::EventId::Mouseout,
+                             Rml::EventId::Dragstart,   Rml::EventId::Drag,
+                             Rml::EventId::Mousescroll, Rml::EventId::Keydown};
+
+// A line whose edges fade out over a pixel: smooth without multisampling.
+void add_line(Rml::Mesh& mesh, Rml::Vector2f a, Rml::Vector2f b, float width, Rml::Colourb colour) {
+    const Rml::Vector2f along = (b - a).Normalise();
+    const Rml::Vector2f across{-along.y, along.x};
+    const float inner = std::max(0.0F, width * 0.5F - 0.5F);
+    const float outer = width * 0.5F + 0.5F;
+    const Rml::ColourbPremultiplied nothing{0, 0, 0, 0};
+    const std::array<std::pair<float, Rml::ColourbPremultiplied>, 4> edges{{
+        {-outer, nothing},
+        {-inner, colour.ToPremultiplied()},
+        {inner, colour.ToPremultiplied()},
+        {outer, nothing},
+    }};
+    const auto first = static_cast<int>(mesh.vertices.size());
+    for (const auto& [offset, shade] : edges) {
+        for (const Rml::Vector2f end : {a, b}) {
+            mesh.vertices.push_back({end + across * offset, shade, {}});
+        }
+    }
+    for (int strip = first; strip < first + 6; strip += 2) {
+        for (const int corner : {0, 1, 2, 2, 1, 3}) {
+            mesh.indices.push_back(strip + corner);
+        }
+    }
+}
+
+map::Point point(Rml::Vector2f v) {
+    return {static_cast<double>(v.x), static_cast<double>(v.y)};
+}
+
+// 36 deg 30' N.
+Rml::String degrees_text(int minutes, char positive, char negative) {
+    const int size = std::abs(minutes);
+    return std::format("{}\u00b0{:02}'{}", size / 60, size % 60, minutes < 0 ? negative : positive);
+}
+
+// The whole multiples of `step` between two angles in degrees, all in minutes.
+std::vector<int> grid_lines(double low_deg, double high_deg, int step) {
+    std::vector<int> lines;
+    const auto last = static_cast<int>(std::floor(high_deg * 60.0 / step));
+    for (auto n = static_cast<int>(std::ceil(low_deg * 60.0 / step)); n <= last; ++n) {
+        lines.push_back(n * step);
+    }
+    return lines;
+}
+
+}  // namespace
+
+MapElement::MapElement(const Rml::String& name, map::Relief& relief)
+    : Rml::Element(name),
+      relief_(relief),
+      view_(relief.box()),
+      overview_(map::overview_tiles(relief.box())) {
+    for (const Rml::EventId event : kEvents) {
+        AddEventListener(event, this);
+    }
+}
+
+MapElement::~MapElement() {
+    for (const Rml::EventId event : kEvents) {
+        RemoveEventListener(event, this);
+    }
+}
+
+std::optional<map::Position> MapElement::under_mouse() const {
+    if (!mouse_) {
+        return std::nullopt;
+    }
+    const map::Position at = view_.position(*mouse_);
+    const map::Box& box = relief_.box();
+    const bool inside = at.lat_deg >= box.south && at.lat_deg <= box.north &&
+                        at.lon_deg >= box.west && at.lon_deg <= box.east;
+    return inside ? std::optional{at} : std::nullopt;
+}
+
+void MapElement::ProcessEvent(Rml::Event& event) {
+    const map::Point mouse = point(
+        Rml::Vector2f{event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)} -
+        GetAbsoluteOffset(Rml::BoxArea::Content));
+    switch (event.GetId()) {
+        case Rml::EventId::Mousemove: mouse_ = mouse; break;
+        case Rml::EventId::Mouseout: mouse_.reset(); break;
+        case Rml::EventId::Dragstart: dragged_from_ = mouse; break;
+        case Rml::EventId::Drag:
+            view_.pan(mouse.x - dragged_from_.x, mouse.y - dragged_from_.y);
+            dragged_from_ = mouse;
+            break;
+        case Rml::EventId::Mousescroll:
+            view_.zoom(std::pow(kWheelZoom, -event.GetParameter("wheel_delta_y", 0.0)), mouse);
+            event.StopPropagation();
+            break;
+        case Rml::EventId::Keydown:
+            if (key(event.GetParameter("key_identifier", 0))) {
+                event.StopPropagation();
+            }
+            break;
+        default: break;
+    }
+}
+
+bool MapElement::key(int identifier) {
+    const map::Point size = view_.size();
+    const map::Point middle{size.x * 0.5, size.y * 0.5};
+    switch (identifier) {
+        case Rml::Input::KI_LEFT: view_.pan(size.x * kKeyPan, 0.0); return true;
+        case Rml::Input::KI_RIGHT: view_.pan(-size.x * kKeyPan, 0.0); return true;
+        case Rml::Input::KI_UP: view_.pan(0.0, size.y * kKeyPan); return true;
+        case Rml::Input::KI_DOWN: view_.pan(0.0, -size.y * kKeyPan); return true;
+        case Rml::Input::KI_ADD:
+        case Rml::Input::KI_OEM_PLUS: view_.zoom(kKeyZoom, middle); return true;
+        case Rml::Input::KI_SUBTRACT:
+        case Rml::Input::KI_OEM_MINUS: view_.zoom(1.0 / kKeyZoom, middle); return true;
+        default: return false;
+    }
+}
+
+void MapElement::OnUpdate() {
+    if (!IsVisible(true)) {
+        return;  // also while one flies
+    }
+    ++updates_;
+    const map::Point size = point(GetBox().GetSize());
+    const bool sized = size.x >= 1.0 && size.y >= 1.0;
+    if (sized) {
+        if (view_.size() != size) {
+            view_.resize(size.x, size.y);
+        }
+        visible_ = view_.tiles();
+    }
+    take_pictures();
+    if (sized) {
+        place_labels();
+    }
+}
+
+void MapElement::take_pictures() {
+    for (map::Picture& p : relief_.take(kPicturesPerFrame)) {
+        grounds_[p.tile] = {
+            GetRenderManager()->MakeCallbackTexture(
+                [rgba = std::move(p.rgba)](const Rml::CallbackTextureInterface& texture) {
+                    return texture.GenerateTexture(rgba, {map::Tile::kPixels, map::Tile::kPixels});
+                }),
+            updates_};
+    }
+    std::vector<map::Tile> missing;
+    for (const std::vector<map::Tile>* tiles : {&overview_, &visible_}) {
+        for (const map::Tile& t : *tiles) {
+            const auto found = grounds_.find(t);
+            if (found == grounds_.end()) {
+                missing.push_back(t);
+            } else {
+                found->second.last_used = updates_;
+            }
+        }
+    }
+    forget_old_pictures();
+    if (missing != requested_) {
+        requested_ = missing;
+        relief_.request(std::move(missing));
+    }
+}
+
+void MapElement::forget_old_pictures() {
+    while (grounds_.size() > kMostPictures) {
+        const auto oldest = std::ranges::min_element(
+            grounds_, {}, [](const auto& entry) { return entry.second.last_used; });
+        if (oldest->second.last_used == updates_) {
+            return;  // all of them are needed
+        }
+        grounds_.erase(oldest);
+    }
+}
+
+Rml::Vector2f MapElement::on_screen(map::Point corner) const {
+    const double scale = view_.pixels_per_degree();
+    const map::Point origin = view_.origin();
+    return {static_cast<float>(std::round(corner.x * scale) - std::round(origin.x)),
+            static_cast<float>(std::round(corner.y * scale) - std::round(origin.y))};
+}
+
+void MapElement::place_tiles() {
+    std::erase_if(placed_, [this](const auto& entry) {
+        return std::ranges::find(visible_, entry.first) == visible_.end();
+    });
+    for (const map::Tile& tile : visible_) {
+        map::Tile ground = tile;
+        while (ground.z > 0 && !grounds_.contains(ground)) {
+            ground = ground.parent();
+        }
+        const auto before = placed_.find(tile);
+        if (!grounds_.contains(ground)) {
+            placed_.erase(tile);
+        } else if (before == placed_.end() || before->second.ground != ground) {
+            const Rml::Vector2f size =
+                on_screen(map::tile_corner({tile.z, tile.x + 1, tile.y + 1})) -
+                on_screen(map::tile_corner(tile));
+            // The part of the coarser picture that this tile is.
+            const std::int64_t parts = std::int64_t{1} << (tile.z - ground.z);
+            const float part = 1.0F / static_cast<float>(parts);
+            const Rml::Vector2f from{static_cast<float>(tile.x - ground.x * parts) * part,
+                                     static_cast<float>(tile.y - ground.y * parts) * part};
+            Rml::Mesh mesh;
+            Rml::MeshUtilities::GenerateQuad(mesh, {}, size,
+                                             Rml::Colourb{255, 255, 255}.ToPremultiplied(), from,
+                                             from + Rml::Vector2f{part, part});
+            placed_[tile] = {ground, GetRenderManager()->MakeGeometry(std::move(mesh))};
+        }
+    }
+}
+
+double MapElement::dp() const {
+    return static_cast<double>(GetContext()->GetDensityIndependentPixelRatio());
+}
+
+int MapElement::grid_minutes() const {
+    const double closest = 130.0 * dp();
+    for (const int minutes : {1, 2, 5, 10, 30}) {
+        if (view_.pixels_per_degree() * minutes / 60.0 >= closest) {
+            return minutes;
+        }
+    }
+    return 60;
+}
+
+void MapElement::draw_lines() {
+    const map::Box& box = relief_.box();
+    const map::Point corner = map::project({box.north, box.west});
+    const auto at = [&](double lat_deg, double lon_deg) {
+        const map::Point p = map::project({lat_deg, lon_deg});
+        return Rml::Vector2f{static_cast<float>((p.x - corner.x) * view_.pixels_per_degree()),
+                             static_cast<float>((p.y - corner.y) * view_.pixels_per_degree())};
+    };
+    Rml::Mesh mesh;
+    for (const int lat : grid_lines(box.south, box.north, grid_minutes())) {
+        add_line(mesh, at(lat / 60.0, box.west), at(lat / 60.0, box.east), kGridWidth, kGridColour);
+    }
+    for (const int lon : grid_lines(box.west, box.east, grid_minutes())) {
+        add_line(mesh, at(box.north, lon / 60.0), at(box.south, lon / 60.0), kGridWidth,
+                 kGridColour);
+    }
+    for (const terrain::RunwayInfo& r : relief_.runways()) {
+        add_line(mesh, at(r.lat[0], r.lon[0]), at(r.lat[1], r.lon[1]),
+                 kRunwayWidth * static_cast<float>(dp()), kRunwayColour);
+    }
+    lines_ = GetRenderManager()->MakeGeometry(std::move(mesh));
+}
+
+void MapElement::place_labels() {
+    const map::Box& box = relief_.box();
+    const map::Point size = view_.size();
+    // Beside the upper left corner, where the two rows of labels would meet.
+    const double free_x = 90.0 * dp();
+    const double free_y = 36.0 * dp();
+    std::vector<Label> labels;
+    for (const int lat : grid_lines(box.south, box.north, grid_minutes())) {
+        const double y = view_.pixel({lat / 60.0, box.west}).y;
+        if (y > free_y && y < size.y) {
+            labels.push_back({"lat", degrees_text(lat, 'N', 'S'), {0.0F, static_cast<float>(y)}});
+        }
+    }
+    for (const int lon : grid_lines(box.west, box.east, grid_minutes())) {
+        const double x = view_.pixel({box.north, lon / 60.0}).x;
+        if (x > free_x && x < size.x) {
+            labels.push_back({"lon", degrees_text(lon, 'E', 'W'), {static_cast<float>(x), 0.0F}});
+        }
+    }
+    const std::string* airport = nullptr;
+    for (const terrain::RunwayInfo& r : relief_.runways()) {
+        if (airport == nullptr || *airport != r.airport) {
+            const map::Point at =
+                view_.pixel({(r.lat[0] + r.lat[1]) * 0.5, (r.lon[0] + r.lon[1]) * 0.5});
+            labels.push_back(
+                {"runway", r.airport, {static_cast<float>(at.x), static_cast<float>(at.y)}});
+        }
+        airport = &r.airport;
+    }
+    show_labels(std::move(labels));
+}
+
+void MapElement::show_labels(std::vector<Label> labels) {
+    if (labels == labels_) {
+        return;
+    }
+    while (marks_.size() < labels.size()) {
+        marks_.push_back(AppendChild(GetOwnerDocument()->CreateElement("mark")));
+    }
+    for (std::size_t i = 0; i < marks_.size(); ++i) {
+        Rml::Element& mark = *marks_[i];
+        if (i >= labels.size()) {
+            mark.SetProperty(Rml::PropertyId::Display, Rml::Style::Display::None);
+            continue;
+        }
+        const Label& label = labels[i];
+        if (i >= labels_.size() || labels_[i].text != label.text || labels_[i].kind != label.kind) {
+            mark.RemoveProperty(Rml::PropertyId::Display);
+            mark.SetClassNames(label.kind);
+            mark.SetInnerRML(label.text);
+        }
+        mark.SetProperty(Rml::PropertyId::Left, Rml::Property{label.at.x, Rml::Unit::PX});
+        mark.SetProperty(Rml::PropertyId::Top, Rml::Property{label.at.y, Rml::Unit::PX});
+    }
+    labels_ = std::move(labels);
+}
+
+void MapElement::OnRender() {
+    if (view_.pixels_per_degree() <= 0.0) {
+        return;
+    }
+    if (built_scale_ != view_.pixels_per_degree()) {
+        built_scale_ = view_.pixels_per_degree();
+        placed_.clear();
+        draw_lines();
+    }
+    place_tiles();
+    const Rml::Vector2f corner = GetAbsoluteOffset(Rml::BoxArea::Content);
+    for (const auto& [tile, placed] : placed_) {
+        placed.quad.Render(corner + on_screen(map::tile_corner(tile)),
+                           grounds_.at(placed.ground).texture);
+    }
+    const map::Box& box = relief_.box();
+    lines_.Render(corner + on_screen(map::project({box.north, box.west})));
+}
+
+Rml::ElementPtr MapInstancer::InstanceElement(Rml::Element* /*parent*/, const Rml::String& tag,
+                                              const Rml::XMLAttributes& /*attributes*/) {
+    return Rml::ElementPtr{new MapElement{tag, relief_}};
+}
+
+void MapInstancer::ReleaseElement(Rml::Element* element) {
+    delete element;
+}
+
+}  // namespace viper::ui

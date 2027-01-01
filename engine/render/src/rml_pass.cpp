@@ -85,6 +85,7 @@ RmlPass::~RmlPass() {
     const VkDevice d = g.device();
     if (white_ != nullptr) {
         g.destroy(white_->image);
+        g.destroy(white_->staging);
         delete white_;
     }
     for (auto& [format, pipe] : pipes_) {
@@ -136,39 +137,39 @@ RmlPass::Texture* RmlPass::create_texture(const std::uint8_t* rgba, std::uint32_
     auto* t = new Texture{};
     t->image = g.create_image(desc, name);
     const VkDeviceSize bytes = VkDeviceSize{width} * height * 4;
-    Buffer staging = g.create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "ui staging");
+    t->staging = g.create_buffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true, "ui staging");
     VkDescriptorSetAllocateInfo ai{};
     ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     ai.descriptorPool = pool_;
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &set_layout_;
-    if (t->image.image == VK_NULL_HANDLE || staging.mapped == nullptr ||
+    if (t->image.image == VK_NULL_HANDLE || t->staging.mapped == nullptr ||
         !vk_ok(vkAllocateDescriptorSets(g.device(), &ai, &t->set), "ui texture set")) {
         g.destroy(t->image);
-        g.destroy(staging);
+        g.destroy(t->staging);
         delete t;
         return nullptr;
     }
-    std::memcpy(staging.mapped, rgba, bytes);
-    // A one-off upload, waited for: fonts and images arrive when a document
-    // loads or new glyphs first show, not every frame.
-    g.submit_now([&](VkCommandBuffer cmd) {
-        transition(cmd, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                   VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        VkBufferImageCopy region{};
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.imageExtent = {width, height, 1};
-        vkCmdCopyBufferToImage(cmd, staging.buffer, t->image.image,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-        transition(cmd, t->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    });
-    g.destroy(staging);
+    std::memcpy(t->staging.mapped, rgba, bytes);
+    not_uploaded_.push_back(t);
     DescriptorWriter()
         .image(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, t->image.view,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, ctx_.linear_clamp())
         .write(g.device(), t->set);
     return t;
+}
+
+void RmlPass::upload(VkCommandBuffer cmd, Texture& texture) {
+    transition(cmd, texture.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+               VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = texture.image.extent;
+    vkCmdCopyBufferToImage(cmd, texture.staging.buffer, texture.image.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    transition(cmd, texture.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    ctx_.gpu().destroy_later(texture.staging);
 }
 
 Rml::CompiledGeometryHandle RmlPass::CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
@@ -275,6 +276,9 @@ void RmlPass::ReleaseTexture(Rml::TextureHandle texture) {
         return;
     }
     Gpu& g = ctx_.gpu();
+    if (std::erase(not_uploaded_, t) > 0) {
+        g.destroy(t->staging);
+    }
     g.destroy_later(t->image);
     g.defer([device = g.device(), pool = pool_, set = t->set] {
         vkFreeDescriptorSets(device, pool, 1, &set);
@@ -331,7 +335,11 @@ void RmlPass::add_pass(RenderGraph& graph, Image& output, VkExtent2D extent) {
     graph.add_pass(
         "ui", {{&output, Use::ColorWrite}},
         [this, pipe, &output, extent, srgb, draws = std::move(draws),
-         transforms = std::move(transforms)](PassContext& c) {
+         transforms = std::move(transforms),
+         uploads = std::exchange(not_uploaded_, {})](PassContext& c) {
+            for (Texture* t : uploads) {
+                upload(c.cmd, *t);
+            }
             VkRenderingAttachmentInfo color{};
             color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             color.imageView = output.view;

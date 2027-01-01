@@ -105,8 +105,8 @@ a runtime or headset it says so and runs on the flat screen.
 
 Menus: without options, the game begins in the main menu. Options such as `--wind`, `--weather`, `--utc` or `--loadout`
 hold for the flights it offers; `--fly`, `--air`, `--fight`, `--load`, `--record` and `--acmi` fly at once. In flight,
-<kbd>Esc</kbd> pauses: resume, controls, start again, or end the flight and go back to the main menu. The mouse works them, and
-so do the arrows, <kbd>Enter</kbd> and <kbd>Esc</kbd>. In the headset there are no menus yet.
+<kbd>Esc</kbd> pauses: resume, controls, start again, the map, or end the flight and go back to the main menu. The mouse works them, and
+so do the arrows, <kbd>Enter</kbd> and <kbd>Esc</kbd>. The map: drag or arrows to pan, wheel or <kbd>+</kbd> and <kbd>-</kbd> to zoom. In the headset there are no menus yet.
 
 Flying (default keyboard bindings): arrows stick, <kbd>Z</kbd>/<kbd>X</kbd>
 rudder, <kbd>Page Up</kbd>/<kbd>Page Down</kbd> throttle (military at 77 %,
@@ -181,7 +181,7 @@ ray and line-of-sight queries. A small Nellis theatre is committed in
 
 | Path | Contents |
 | --- | --- |
-| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), asset (glTF models, KTX2), platform, render, input, audio (mix, DSP, SDL3 device) |
+| `engine/` | core (logging, math, binary I/O), sim (ECS, registry, world, snapshots, replay, console), fm (flight model), terrain (environment service), map (projection and relief), asset (glTF models, KTX2), platform, render, input, audio (mix, DSP, SDL3 device) |
 | `game/` | `world` (the combat world and environment queries), `session` (the loaded world), `sensors` (pure sensor physics: infrared, radar, laser, geometry), `weapons` (the weapon definitions loaded from `data/weapons`), `targets` (the target drone), `flight` (the F-16 world flown with HOTAS or keyboard), `hud` (F-16 HUD symbology as lines), `sound` (the synthesised cockpit sound) and the M2 `testbed` world |
 | `apps/` | `viper` (windowed), `viper_headless`, `viper_input_probe` |
 | `tools/` | Python tools: CI checks, lint, flight-model table transcription, terrain bake |

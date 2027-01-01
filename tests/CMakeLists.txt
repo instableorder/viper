@@ -20,6 +20,7 @@ add_executable(viper_unit_tests
   unit/test_fp_rules.cpp
   unit/test_hud.cpp
   unit/test_input.cpp
+  unit/test_map.cpp
   unit/test_math.cpp
   unit/test_munition.cpp
   unit/test_flyout.cpp
@@ -47,7 +48,7 @@ add_executable(viper_unit_tests
   unit/test_world.cpp
   "${PROJECT_SOURCE_DIR}/apps/viper/flights.cpp")
 target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
-target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
+target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::map viper::asset viper::input
   viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound viper::bench)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -330,7 +331,8 @@ if(TARGET viper::ui)
     target_compile_options(viper_ui_shot PRIVATE -Wno-maybe-uninitialized)  # stb, as above
   endif()
   add_test(NAME ui_screens
-    COMMAND viper_ui_shot ${PROJECT_SOURCE_DIR}/data ${CMAKE_BINARY_DIR}/screenshots
+    COMMAND viper_ui_shot ${PROJECT_SOURCE_DIR}/data ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test
+            ${CMAKE_BINARY_DIR}/screenshots
             ${CMAKE_CURRENT_SOURCE_DIR}/ui/parts.rml)
 endif()
 

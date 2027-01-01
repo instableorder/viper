@@ -1,6 +1,7 @@
 add_subdirectory(core)
 add_subdirectory(sim)
 add_subdirectory(terrain)
+add_subdirectory(map)
 add_subdirectory(asset)
 add_subdirectory(bench)
 add_subdirectory(fm)

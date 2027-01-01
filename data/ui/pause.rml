@@ -27,6 +27,7 @@
             <plate autofocus data-event-click="choose('resume')">Resume</plate>
             <key data-event-click="choose('controls')">Controls</key>
             <key data-event-click="choose('again')">Start again</key>
+            <key data-if="has_map" data-event-click="choose('map')">Map</key>
         </console>
         <console class="last">
             <div class="guard"><key data-event-click="choose('end')">End flight</key></div>
