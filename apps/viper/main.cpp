@@ -71,7 +71,7 @@
 //                          triangles (red: a pixel or less, green: 128 and more) (default: final)
 //     --clouds-look B,S,R  how bright the weather's clouds are (1: as worked out), how much of
 //                          their shade is lifted, 0..1, and how much their small bumps show
-//                          (default 1.1,0.3,0.5; F5)
+//                          (default 1,0,0.25; F5)
 //     --count-triangles    the GPU counts the triangles and shaded pixels of the ground, the city
 //                          and so on: in F3, F5, the log and the rows of --views (console:
 //                          render count-triangles on|off; F5)

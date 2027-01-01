@@ -6,7 +6,7 @@
 //
 // Each cell gathers what comes to it: along some ways back to the next droplet, or two, and from there on what this volume
 // holds already. Done over and over, light gets as deep into a cloud as it does. pc.axis: what to begin with, THROWN_GUESS
-// or, for flat layers, THROWN_LAYERS (by columns); THROWN_EVEN; or a number from 0 on, for ways at random.
+// or, for flat layers, THROWN_LAYERS (by columns); THROWN_EVEN, or THROWN_LEAP and the next three numbers down; or a number from 0 on, for ways at random.
 // All of one of the boxes around the aircraft (clouds_boxes.h), pc.box. To begin with there is THROWN_WIDER, too: what the next wider
 // box holds.
 #define BOXES_MIDDLE pc.middle
@@ -29,6 +29,11 @@ const int THROWN_GUESS = -1;
 const int THROWN_EVEN = -2;
 const int THROWN_LAYERS = -3;
 const int THROWN_WIDER = -4;
+const int THROWN_LEAP = -5;
+// Turn by turn light gets only as far as from droplet to droplet, and a cloud is a hundred times as wide. So four turns go farther than they say, or
+// less far, and what one gets wrong the others mend (Chebyshev's iteration for what shrinks by 20 to 100 % in a turn). Leaps of ten times as far
+// would do more with fewer, but each cell reads others that have leapt already: between two decks there were dark streaks.
+const float LEAPS[4] = float[4](1.33, 4.33, 1.03, 2.24);
 
 const int WAYS = 16;  // it begins with a good guess, and one even turn takes out the noise
 const int THROWS = 10;
@@ -57,9 +62,20 @@ float ground_in_sun(vec3 from, vec3 dir) {
     // Also in the shade of cloud it gets some light, from the sky beside it.
     return mix(0.12, 1.0, light_at(sun_depth, from).g);
 }
-// Sunlight that comes straight to a place, over all of it.
+// Sunlight that comes straight to a place, over all of it. It fades within some 20 m of cloud, and a cell is far wider: between one in the
+// cloud and one outside its rim would lie in the shade, and lit sides would get half the light. So the last 170 m of the way are followed
+// through the droplets. Through the same ones that throw the light, or more would be thrown than comes in.
 float in_the_sun(vec3 at) {
-    return exp(-WEATHER_THROWN_EXTINCTION / WEATHER_LIGHT_EXTINCTION * light_at(sun_depth, at).r);
+    float part = 16.0;
+    float gone = 0.0;
+    float deep = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        deep += part * droplets(at + (gone + 0.5 * part) * pc.to_sun.xyz);
+        gone += part;
+        part *= 1.7;
+    }
+    deep += light_at(sun_depth, at + gone * pc.to_sun.xyz).r / WEATHER_LIGHT_EXTINCTION;
+    return exp(-WEATHER_THROWN_EXTINCTION * deep);
 }
 vec3 held(vec3 at) { return light_at(before, at).xyz; }
 
@@ -101,10 +117,26 @@ vec3 gathered(vec3 at, float top) {
             part *= 1.2;
         }
         if (left > 0.0) {
-            sum += left * held(at + gone * dir);
+            // Far off in clear air nobody has looked what the light is (see main): there it comes from what lies ahead.
+            vec3 there = at + gone * dir;
+            sum += left * (clear_air(there) <= 0.0 ? held(there) : dir.z > 0.0 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, ground_in_sun(there, dir), 0.0));
         }
     }
     return sum / float(EVEN_WAYS);
+}
+
+// Where the cloud in a cell is, or if there is none the one around it. Light is wanted where droplets are, and many a cell at a rim has its
+// middle in the air, where there is less: gathered there, clouds would get darker turn by turn.
+vec3 cloud_around(vec3 at, vec3 cell) {
+    vec3 sum = vec3(0.0);
+    float all = 0.0;
+    for (int i = 0; i < 27; ++i) {
+        vec3 off = vec3(i % 3, i / 3 % 3, i / 9) - 1.0;
+        float here = droplets(at + 0.5 * off * cell) * exp(-1.5 * dot(off, off));
+        sum += here * off;
+        all += here;
+    }
+    return all > 1.0e-4 ? at + 0.5 * sum / all * cell : at;
 }
 
 // The middle of a cell. In a box its layers are counted from its first.
@@ -159,8 +191,12 @@ void main() {
         imageStore(thrown, c, vec4(0.4, 0.4 * sun.g, 0.8 * pc.to_sun.z / (1.0 + 0.24 * sun.r) * 0.3183099, 1.0));
         return;
     }
-    if (pc.axis == THROWN_EVEN) {
-        imageStore(thrown, c, vec4(gathered(at, top), 1.0));
+    if (pc.axis == THROWN_EVEN || pc.axis <= THROWN_LEAP) {
+        vec3 now = gathered(cloud_around(at, cell), top);
+        if (pc.axis <= THROWN_LEAP) {
+            now = max(mix(texelFetch(before, c, 0).xyz, now, LEAPS[THROWN_LEAP - pc.axis]), vec3(0.0));
+        }
+        imageStore(thrown, c, vec4(now, 1.0));
         return;
     }
     state = cell_hash(c, 951 + pc.axis);

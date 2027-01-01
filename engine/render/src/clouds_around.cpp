@@ -38,6 +38,7 @@ constexpr int kWetSize = 2048;  // two texels to the narrowest of its noise
 constexpr int kEven = -2;
 constexpr int kLayered = -3;
 constexpr int kWider = -4;
+constexpr int kLeap = -5;  // and the next three down
 
 std::array<std::uint32_t, 3> groups(const std::array<int, 2>& size, int layers, int each = 1) {
     return {
@@ -46,16 +47,20 @@ std::array<std::uint32_t, 3> groups(const std::array<int, 2>& size, int layers, 
         CloudsKit::groups(static_cast<std::uint32_t>(layers), static_cast<std::uint32_t>(each))};
 }
 
-// Light that goes every way, turn by turn (pc.axis of clouds_weather_thrown.comp). At random it
-// gets far, an even turn takes the noise out. A box begins with what the next wider one holds.
+// Light that goes every way, turn by turn (pc.axis of clouds_weather_thrown.comp). A box begins
+// with what the next wider one holds. One turn at random gets far, but takes ten times as long as
+// an even one and would hold up a frame: a strip, in flight, does without.
+constexpr std::array kWidestTurns{kLayered,  0,         1,         2,     kLeap,
+                                  kLeap - 1, kLeap - 2, kLeap - 3, kLeap, kLeap - 1,
+                                  kLeap - 2, kLeap - 3, kEven,     kEven};
+constexpr std::array kTurns{kWider, 0,         kLeap,     kLeap - 1, kLeap - 2, kLeap - 3,
+                            kLeap,  kLeap - 1, kLeap - 2, kLeap - 3, kEven,     kEven};
+constexpr std::array kStripTurns{kWider,    kLeap,     kLeap - 1, kLeap - 2, kLeap - 3, kLeap,
+                                 kLeap - 1, kLeap - 2, kLeap - 3, kEven,     kEven};
 std::span<const int> turns(int box) {
-    static constexpr std::array kWidest{kLayered, 0, 1, 2, kEven};
-    static constexpr std::array kOthers{kWider, 0, kEven};
-    return box == VIPER_BOXES - 1 ? std::span<const int>{kWidest} : std::span<const int>{kOthers};
+    return box == VIPER_BOXES - 1 ? std::span<const int>{kWidestTurns}
+                                  : std::span<const int>{kTurns};
 }
-// The same for a strip, in flight. A turn at random would take ten times as long as an even one,
-// and what the wider box holds has settled by then.
-constexpr std::array kStripTurns{kWider, kEven, kEven, kEven};
 
 // The place of a cell in a list row by row.
 std::size_t cell_of(int x, int y, int across) {
@@ -429,7 +434,7 @@ std::vector<CloudsAround::Piece> CloudsAround::pieces_of(const Strip& strip) {
                                 gpu::box_light_layers(box))});
             continue;
         }
-        const int size = turn == kEven ? VIPER_BOX_LIGHT_SIZE / 2 : VIPER_BOX_LIGHT_SIZE / 4;
+        constexpr int size = VIPER_BOX_LIGHT_SIZE / 2;
         for (int first = 0; first < gpu::box_light_layers(box); first += kSlab) {
             for (int from = 0; from < VIPER_BOX_LIGHT_SIZE; from += size) {
                 Part p = part(VIPER_BOX_LIGHT_SIZE, kLit, first, kSlab);

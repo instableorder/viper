@@ -94,6 +94,8 @@ const float WEATHER_GLOW_EXTINCTION = 0.5 * WEATHER_EXTINCTION;
 const float WEATHER_GLOW_BRIGHT = 1.2;
 float weather_bright = 1.0;  // clouds::Look::bright, as much of it as holds here
 #define WEATHER_BRIGHT (WEATHER_GLOW_BRIGHT * weather_bright)
+// Of sunlight that has met two to four droplets so much gets out to the eye: the way it has gone aside is longer than the depths it is worked out from.
+const float WEATHER_GLOW_STRAIGHT = 0.48;
 // Where so little of the light that goes every way gets out to the eye the march ends.
 const float WEATHER_GLOW_ENDS = 0.2;
 
@@ -138,7 +140,7 @@ vec3 weather_glow_lit(vec3 at, WeatherPoint p, float foot, vec3 sunlight, vec3 t
     weather_facing *= (1.0 - smoothstep(3.0, 14.0, tau)) * (1.0 - smoothstep(4.0, 10.0, foot));
     // Over a depth u light meets n droplets as often as exp(-u) u^n / n! says.
     float u = tau + seen_through;
-    return WEATHER_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, u, u * u / 2.0, u * u * u / 6.0)));
+    return WEATHER_BRIGHT * sunlight * (exp(-tau) * dot(phase, vec4(1.0, WEATHER_GLOW_STRAIGHT * vec3(u, u * u / 2.0, u * u * u / 6.0))));
 }
 
 // Light that goes every way alike.

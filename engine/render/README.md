@@ -214,16 +214,21 @@ between round heads make puffs, soft joints look molten. Crowns are fresh and st
 flatter and softer. Knobs too small for the field, and the fibres of what dissolves, come out of a small tile (`clouds_weather_noise.comp`).
 
 *Light that glows* follows what light does in droplets. Its numbers are fitted to pictures of the same clouds made by following light from
-droplet to droplet, thousands of ways to a pixel: cumulus agree to 3 to 8 of 255 levels, sheets to 4 to 12. It has two parts. Sunlight that has met up to four droplets shows what is small (`weather_glow_lit`): each
+droplet to droplet, hundreds of ways to a pixel. Over twelve views by day, from above and beside, the sunlit fifth of the clouds is 4 of 255 levels
+too dark and the darkest fifth 6 too bright; from below that is 26 too bright. It has two parts. Sunlight that has met up to four droplets shows what is small (`weather_glow_lit`): each
 meeting spreads it as Draine's phase function says. Light that has met many goes every way alike (`clouds_weather_thrown.comp`): a volume
-holds how much of it there is of the sun, of the sky and of the ground, gathered anew from around each cell until it has got everywhere.
+holds how much of it there is of the sun, of the sky and of the ground, gathered anew from around each cell until it has got everywhere. Its cells are 80 m wide and more, and sunlight gets some 20 m into a cloud. So
+it is looked up in the droplets themselves how much comes to a place (`in_the_sun`), and light is gathered where the cloud in a cell is, not in its
+middle (`cloud_around`): without these two sunlit sides get half the light they should, and clouds look grey and wet. Each turn brings light only from
+droplet to droplet. Some turns leap farther than they say, which saves most of them (`LEAPS`). In flight a new strip of sky gets no turn at random, as
+that would hold up a frame; it ends within 0.2 levels of what a fresh start gives.
 It begins with a guess. Flat closed layers begin with the light in sheets as wide as the sky (`in_layers`): between two decks light goes to
 and fro so often that it would take hundreds of rounds to find out how bright it is there. Not so towers, whose sides let light out.
 It reaches the eye from far deeper than one sees, which is what lets a cloud glow and keeps shade grey instead of blue. Through a thin rim
 it comes from all sides, most of them open sky or ground: so a head is greyer at its rim than the cloud behind it
 (`weather_glow_through`). Half of the light that meets a droplet goes on within a few degrees: it shows what lies behind a thin cloud,
 but blurred. The march does not know the ground, so its transmittance holds all that shows through, and the last step takes a part of that
-from a blurred image of the scene (`clouds_behind.frag`). With an average ground instead, thin cloud was a dark stain on light desert. At start that takes 14 frames; then, while the sun moves, a 512th of it in each frame. Sheets lit like this hold four times as
+from a blurred image of the scene (`clouds_behind.frag`). With an average ground instead, thin cloud was a dark stain on light desert. At start that takes 31 frames; then, while the sun moves, a 680th of it in each frame. Sheets lit like this hold four times as
 much water, up to what rising air can give, or thin ones would be grey and see-through.
 
 *The sky at the horizon* is a little green in clear air: blue has been scattered out of light from far away, and of red hardly any was
