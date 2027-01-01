@@ -57,7 +57,8 @@ Shape middle_sheet(vec3 at, vec4 here) {  // place_mid()
     float body = roll.x - max(gap, -0.2);
     float left = smoothstep(-0.05, 0.75, body);
     float open = smoothstep(-0.25, 0.20, gap);
-    float top = here.z * mix(0.45, 1.0, left) + mix(25.0, 70.0, open) * (roll.x - 0.62);
+    // Its rolls are narrow: with deeper valleys between them they would be fins.
+    float top = here.z - min(0.55 * here.z, 110.0) * (1.0 - left) + mix(25.0, 70.0, open) * (roll.x - 0.62);
     float base = mix(18.0, 45.0, open) * (1.0 - left);
     float inside = min(0.85 * (top - up), up - base);
     return Shape(gap > -0.2 ? min(inside, body * 0.21 * pc.deck.x) : inside, mix(0.02, 0.52, open * min(1.0, 0.45 + left)));
@@ -123,10 +124,10 @@ Shape flat_banks(vec3 at) {
         inside += torn * held(110.0) * 26.0 * (domes_m(at, 110.0, 764) - 0.3);
     }
     torn *= smoothstep(-120.0, -80.0, inside);
-    // Farther off it is only a guess how far it is, and a ray must not step over a bank.
     // Banks that are all but closed would reach far down. They end in a plane that is not quite level: were it a cut, it would jump from
     // layer to layer of the box, in straight lines across the sky.
     inside = min(inside, up + BANKS_UNDER_M);
+    // Farther off it is only a guess how far it is, and a ray must not step over a bank.
     inside = inside < 0.0 ? -230.0 * (1.0 - exp(inside / 230.0)) : inside;
     return Shape(min(inside, 400.0), mix(WEATHER_CALM_SHEET, 0.24, torn));
 }

@@ -428,9 +428,11 @@ Shape opened(vec3 at, float up_field) {
     float lift = dot(heads, vec4(50.0, 48.0, 32.0, 17.0)) * mix(0.35, 1.0, roll.y);
     float body = roll.x + 0.10 * heads.y + 0.06 * heads.z - max(gap, -0.2);
     float left = smoothstep(-0.05, 0.75, body);  // of its depth
-    float top = (here.deep + pc.deck.w * swells(place) + pc.deck.z * (roll.x - 0.62)) * mix(0.30, 1.0, left) + lift * mix(0.5, 1.0, left);
-    // From one that rains hangs a curtain: its underside is all but even.
-    float calm = 1.0 - 0.75 * smoothstep(700.0, 1600.0, here.deep);
+    // Between two rolls its top lies lower, but in a deep one without gaps not by as much more: they would be walls, and its rolls fins.
+    float lower = mix(min(0.70, 150.0 / max(here.deep, 1.0)), 0.70, smoothstep(-0.30, 0.10, gap));
+    float top = (here.deep + pc.deck.w * swells(place) + pc.deck.z * (roll.x - 0.62)) * (1.0 - lower * (1.0 - left)) + lift * mix(0.5, 1.0, left);
+    // From one that rains hangs a curtain: its underside is more even.
+    float calm = 1.0 - 0.3 * smoothstep(700.0, 1600.0, here.deep);
     float base = (0.45 * pc.deck.z * (1.0 - roll.y) * step(gap, 0.0) - 0.25 * lift) * calm + 60.0 * (1.0 - left);
     float aside = body * 0.42 * pc.deck.x;
     float crest = smoothstep(-0.4, 0.5, heads.y + 0.5 * heads.z);

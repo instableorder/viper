@@ -59,21 +59,36 @@ VIPER_TEST("weather sky: flat cloud that is not deep and brings no rain lies in 
     w.low.heaped = 0.1;
     CHECK(app::place_of(w, 570.0).heaps == 0.0F);
     // The deeper it is, or the harder it rains, the less.
-    w = low_cloud(0.6, 0.0, 2000.0, 950.0);
+    w = low_cloud(0.6, 0.0, 2000.0, 1100.0);
     CHECK(app::place_of(w, 570.0).banks < 0.4F && app::place_of(w, 570.0).closed > 0.0F);
+    // On the way from one to the other an overcast sky does not open.
+    for (double deep = 400.0; deep < 1500.0; deep += 50.0) {
+        const Place p = app::place_of(low_cloud(1.0, 0.0, 2000.0, deep), 570.0);
+        CHECK(std::max(p.banks, p.closed) > 0.99F);
+    }
     w = low_cloud(0.6, 0.0, 2000.0, 400.0);
     w.rain = 1.0;
     CHECK(app::place_of(w, 570.0).banks == 0.0F && app::place_of(w, 570.0).closed > 0.5F);
 }
 
-VIPER_TEST("weather sky: a shower is a dark mass, and middle cloud a sheet of its own") {
+VIPER_TEST("weather sky: what rains is closed, and towers stand on it if the sun has made them") {
     world::Weather w = low_cloud(0.5, 1.0, 2500.0, 5000.0);
     const Place dry = app::place_of(w, 570.0);
     CHECK(dry.closed < 0.5F && dry.heaps > 0.0F && dry.deep < 700.0F);
     w.rain = 5.0;
     const Place wet = app::place_of(w, 570.0);
-    CHECK(wet.closed == 1.0F && wet.deep > 2000.0F);
+    CHECK(wet.closed == 1.0F && wet.deep > 900.0F && wet.deep < 1100.0F);
+    CHECK(wet.heaps == 1.0F && wet.tall > 3.0F);
+    // Without rain, too, if they are thick and take most of the sky.
+    const Place dark = app::place_of(low_cloud(0.75, 0.7, 2500.0, 5000.0), 570.0);
+    CHECK(dark.closed == 1.0F && dark.heaps == 1.0F && dark.deep < 600.0F);
+    // They reach through middle cloud.
     w.middle = {1.0, 4000.0, 6500.0, 0.0};
+    CHECK(app::place_of(w, 570.0).mid_closed == 0.0F);
+    // Rain of a front: no towers, one deep sheet.
+    w.low = {1.0, 2500.0, 5000.0, 0.0};
+    const Place front = app::place_of(w, 570.0);
+    CHECK(front.closed == 1.0F && front.deep > 2000.0F && front.heaps == 0.0F);
     const Place grey = app::place_of(w, 570.0);
     CHECK(grey.mid_closed == 1.0F && std::abs(grey.mid_base - 3430.0F) < 1.0F && grey.lid == 0.0F);
     w.high = {1.0, 8200.0, 9400.0, 0.0};

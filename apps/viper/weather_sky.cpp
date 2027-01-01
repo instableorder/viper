@@ -42,36 +42,47 @@ clouds::Place place_of(const world::Weather& w, double base_m) noexcept {
     const double heaps = w.low.cover * heaped / 1.9;
     constexpr double kMostHeaps = 0.25;
     const double alone = std::min(heaps, kMostHeaps);
-    // A shower is one dark mass with rain under it, some 10 km wide.
-    const double shower = heaped * ramp(w.rain, 0.15, 1.2);
     // Calm sheets that are not deep and do not rain lie in flat banks.
     const double flat = w.low.cover * (1.0 - heaped);
     const double calm = (1.0 - ramp(deep, 700.0, 1200.0)) * (1.0 - ramp(w.rain, 0.02, 0.3));
-    p.banks = static_cast<float>(flat * calm);
-    const double sheet = std::max({flat * (1.0 - calm), 1.9 * (heaps - alone), shower});
+    // On the way from one to the other there are both, or an overcast sky would open there.
+    // Not in rain: their smooth undersides would hide the dark cloud it falls from.
+    p.banks =
+        static_cast<float>(flat * std::min(2.0 * calm, 1.0) * (1.0 - ramp(w.rain, 0.06, 0.12)));
+    // Thick clouds that take most of the sky, and all that rain, have one dark base without holes.
+    const double one_base = std::max(ramp(w.low.cover, 0.5, 0.72) * ramp(deep, 1000.0, 2500.0),
+                                     ramp(w.rain, 0.01, 0.06));
+    const double sheet =
+        std::max({flat * std::min(2.0 * (1.0 - calm), 1.0), 1.9 * (heaps - alone), one_base});
+    // If the sun has made them, towers stand on it side by side.
+    const double towers = one_base * ramp(heaped, 0.2, 0.5);
     // A few of them would only be spots on flat banks.
     const double spots = 0.04 * ramp(static_cast<double>(p.banks), 0.0, 0.2);
-    p.heaps = clouds::heaps_that_cover(static_cast<float>(std::max(alone - spots, 0.0)));
+    const float few = clouds::heaps_that_cover(static_cast<float>(std::max(alone - spots, 0.0)));
+    p.heaps = std::lerp(few, 1.0F, static_cast<float>(towers));
     p.closed = clouds::sheet_that_covers(static_cast<float>(std::min(sheet, 1.0)));
     // The largest of them are some 640 m in radius, and as high as clouds_low_shapes.glsl,
     // cumulus(), makes them.
-    p.tall = static_cast<float>(std::clamp((deep / 640.0 - 0.8) / 1.9, 0.15, 1.6));
+    constexpr double kTowering = 5.0;
+    p.tall = static_cast<float>(
+        std::lerp(std::clamp((deep / 640.0 - 0.8) / 1.9, 0.15, 1.6), kTowering, towers));
     // There has to be room for them under the top of the boxes, and for rain a mass of cloud that
     // is deep enough to be dark (Place::deep).
     // It sinks as the rain grows, not at its first drops.
     const double pours = heaped * ramp(std::sqrt(std::max(w.rain, 0.0)), 0.3, 2.4);
     const double highest = std::lerp(3800.0, 2700.0, pours);
     p.base = static_cast<float>(std::clamp(w.low.base - base_m, 60.0, highest));
-    // Of heaps that have grown together only the lower part is one mass, unless it rains out of
-    // them.
-    const double massive = (1.0 - heaped) * deep + heaped * std::min(deep, 420.0 + 2600.0 * shower);
+    // Of heaps that have grown together only the lower part is one mass, or their heads would be
+    // lost in it: a deeper and darker one where it rains.
+    const double foot = std::min(deep, 500.0 + 500.0 * ramp(w.rain, 0.1, 2.0));
+    const double massive = std::lerp(deep, foot, ramp(heaped, 0.05, 0.35));
     p.deep =
         clouds::sheet_that_fits(p.base, static_cast<float>(std::clamp(massive, 260.0, 3300.0)));
     p.sight = static_cast<float>(std::clamp(w.sight, 0.4, 200.0));
     p.veil = static_cast<float>(1.6 * std::clamp(w.high.cover, 0.0, 1.0));
     // Middle cloud: flocks at first, then one sheet, the deeper the less of the sky is left. It has
-    // to fit under the top of the boxes.
-    const double mid = std::clamp(w.middle.cover, 0.0, 1.0);
+    // to fit under the top of the boxes. Towers reach through it: there it would only hide them.
+    const double mid = std::clamp(w.middle.cover, 0.0, 1.0) * (1.0 - towers);
     p.mid_closed = clouds::sheet_that_covers(static_cast<float>(mid));
     if (mid > 0.0) {
         p.mid_base = static_cast<float>(std::clamp(w.middle.base - base_m, 400.0, 4000.0));
