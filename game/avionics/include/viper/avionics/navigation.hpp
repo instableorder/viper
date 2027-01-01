@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string_view>
 
@@ -22,12 +23,12 @@ class World;
 
 namespace viper::avionics {
 
-// A mission::Route in saved form, without its names and speeds.
+// A mission::Route in saved form, without its names.
 struct NavigationState {
     static constexpr sim::ComponentId kComponentId = world::component::kNavigation;
     static constexpr std::string_view kComponentName = "avionics.Navigation";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    static constexpr std::uint32_t kVersion = 2;  // 2: speed_kt
     static constexpr std::int32_t kNoTime = -1;
 
     sim::SimId platform;  // the vehicle carrying it
@@ -38,6 +39,7 @@ struct NavigationState {
     std::array<double, mission::kMostSteerpoints> altitude_ft{};
     std::array<std::int32_t, mission::kMostSteerpoints> time_s{};  // of the day, or kNoTime
     std::array<std::uint8_t, mission::kMostSteerpoints> kind{};    // mission::Steerpoint::Kind
+    std::array<double, mission::kMostSteerpoints> speed_kt{};  // over the ground, on the way to it
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
@@ -49,6 +51,7 @@ struct NavigationState {
         v("altitude_ft", s.altitude_ft);
         v("time_s", s.time_s);
         v("kind", s.kind);
+        v("speed_kt", s.speed_kt);
     }
 };
 
@@ -59,15 +62,19 @@ struct Destination {
 };
 
 // The navigation computers of one world. Create it in setup: it registers the component and
-// the command.
+// the command, which only the player's jet hears.
 class Navigation {
 public:
-    explicit Navigation(sim::World& world);
+    Navigation(sim::World& world, std::function<sim::SimId()> player);
 
     // Load a route into a vehicle (in a new world), with the steerpoint of this number
-    // selected, or the last one if there are fewer. Nothing happens if the route is empty.
+    // selected, or the last one if there are fewer. Nothing happens if the route is empty. A leg
+    // without a speed gets mission::kUsualSpeed (see mission::with_speeds).
     static void load(sim::World& world, sim::SimId platform, const mission::Route& route,
                      int number);
+
+    // The computer of a vehicle; null if it has none. Good until an entity comes or goes.
+    [[nodiscard]] static NavigationState* of(sim::World& world, sim::SimId platform);
 
     // Nullopt without a route.
     [[nodiscard]] static std::optional<Destination> destination(const sim::World& world,

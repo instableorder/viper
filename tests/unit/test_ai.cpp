@@ -3,11 +3,15 @@
 #include "test_harness.hpp"
 
 #include <viper/ai/ground.hpp>
+#include <viper/ai/leg.hpp>
 #include <viper/ai/pilot.hpp>
 #include <viper/ai/steer.hpp>
+#include <viper/avionics/navigation.hpp>
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/flight/manoeuvre.hpp>
+#include <viper/mission/route.hpp>
+#include <viper/sim/geo.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/world/components.hpp>
@@ -17,6 +21,7 @@
 #include <filesystem>
 
 namespace ai = viper::ai;
+namespace av = viper::avionics;
 namespace fi = viper::fight;
 namespace fl = viper::flight;
 namespace sim = viper::sim;
@@ -161,4 +166,68 @@ VIPER_TEST("ai pilot: told to fly into the ground, it does not") {
                                     game.world.ecs().get<viper::world::Kinematics>(jet).ecef));
     }
     CHECK(least > 100.0 && least < 400.0);
+}
+
+VIPER_TEST("leg: where a jet is on it") {
+    const ai::Place from{36.0, -115.0};
+    const ai::Place to{37.0, -115.0};  // 60 NM to the north
+    const auto at = [&](double lat, double lon, double height) {
+        constexpr double kRad = 0.017453292519943295;
+        return ai::on_leg(sim::geo::to_ecef({sim::radians(lat * kRad), sim::radians(lon * kRad),
+                                             sim::metres(height)}),
+                          from, to);
+    };
+    const ai::OnLeg middle = at(36.5, -115.0, 9000.0);
+    CHECK(near(middle.course, 0.0, 1e-6) && near(middle.across, 0.0, 0.1));
+    CHECK(near(middle.left, 0.5 * middle.length, 200.0));
+    CHECK(near(middle.length, 60.0 * 1852.0, 400.0));
+    const ai::OnLeg right = at(36.5, -114.99, 9000.0);
+    CHECK(near(right.across, 896.0, 5.0));
+    CHECK(at(37.1, -115.0, 0.0).left < -11000.0);
+    CHECK(at(35.9, -115.0, 0.0).left > middle.length + 11000.0);
+    const ai::OnLeg none = ai::on_leg(sim::geo::to_ecef({}), from, from);
+    CHECK(none.left < -1e6 && none.length > 0.0);
+}
+
+VIPER_TEST("leg: a turn begins early, but never so early that it misses the steerpoint by far") {
+    CHECK(near(ai::turn_lead(0.0, 5000.0, 1000.0), 0.0));
+    CHECK(near(ai::turn_lead(1.0, 5000.0, 1000.0), 5000.0 * std::tan(0.5), 1e-6));
+    CHECK(near(ai::turn_lead(-1.0, 5000.0, 1000.0), ai::turn_lead(1.0, 5000.0, 1000.0)));
+    // Turning there passes the corner 1,000 m away: the circle's middle is 5,000 m to the side.
+    const double lead = ai::turn_lead(3.0, 5000.0, 1000.0);
+    CHECK(near(std::hypot(lead, 5000.0) - 5000.0, 1000.0, 1e-6));
+}
+
+VIPER_TEST("ai pilot: flies the route in its own computer, and the pilot's keys do not change it") {
+    namespace command = viper::world::command;
+    Game game;
+    game.flying.session.flight.populate(game.world, in_the_air());
+    const sim::Entity jet = game.flying.pilots.spawn(game.world, in_the_air());
+    const sim::SimId id = game.world.ecs().sim_id(jet);
+    const sim::SimId player = game.flying.session.flight.player();
+    viper::mission::Route route(3);
+    route[0].lat_deg = 36.22;
+    route[0].lon_deg = -114.9;
+    route[1].lat_deg = 36.5;
+    route[1].lon_deg = -114.5;
+    route[2].lat_deg = 36.9;
+    route[2].lon_deg = -114.5;
+    for (viper::mission::Steerpoint& s : route) {
+        s.altitude_ft = 20000.0;
+    }
+    av::Navigation::load(game.world, player, route, 1);
+    ai::Pilots::fly_route(game.world, game.flying.session.environment, jet, route, 1, 0.0);
+    CHECK(game.world.ecs().get<ai::Pilot>(jet).task == ai::Task::Route);
+    CHECK(game.world.submit({0, command::kSteerpoint, command::steerpoint::kPrevious, 1.0}));
+    game.world.step();
+    CHECK(av::Navigation::of(game.world, player)->selected == 2);
+    CHECK(av::Navigation::of(game.world, id)->selected == 0);
+    game.world.run_until(100 * sim::kBaseRateHz);  // 7 NM to the first
+    CHECK(av::Navigation::of(game.world, id)->selected == 1);
+    CHECK(av::Navigation::of(game.world, player)->selected == 2);
+
+    // Without one it holds on as before.
+    const sim::Entity other = game.flying.pilots.spawn(game.world, in_the_air());
+    ai::Pilots::fly_route(game.world, game.flying.session.environment, other, {}, 1, 0.0);
+    CHECK(game.world.ecs().get<ai::Pilot>(other).task == ai::Task::Hold);
 }

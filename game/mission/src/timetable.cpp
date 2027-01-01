@@ -87,4 +87,12 @@ Timetable timetable(const Route& route, double begin_s) {
     return table;
 }
 
+Route with_speeds(Route route, double begin_s) {
+    const Timetable table = timetable(route, begin_s);
+    for (std::size_t i = 0; i < table.legs.size(); ++i) {
+        route[i + 1].speed_kt = table.legs[i].speed_kt;
+    }
+    return route;
+}
+
 }  // namespace viper::mission

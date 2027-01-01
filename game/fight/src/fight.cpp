@@ -58,7 +58,7 @@ std::optional<Setup> parse_bandit(std::string_view s) {
 }
 
 Fight::Fight(sim::World& world, flight::Flight& flight, const std::filesystem::path& data_dir)
-    : flight_(flight), navigation_(world) {
+    : flight_(flight), navigation_(world, [this] { return flight_.player(); }) {
     const flight::BanditData data = flight::BanditData::load(data_dir / "ai" / "bandit_l1.csv");
     bandits_ = &flight.vehicles().add(
         std::make_unique<flight::BanditType>(world, flight.vehicles(), flight.environment(), data));

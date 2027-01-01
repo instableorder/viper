@@ -11,6 +11,7 @@
 // a slice, a loop and reversals, at three speeds, twelve jets in one world.
 // calm: an AI pilot holds a track, an altitude and a speed, turns by 90 degrees, climbs by
 // 3,300 ft, in calm air and with a wind from the side.
+// routes: on the example route, around corners and over a ridge (routes.cpp).
 // cost: what 16 of them take of a tick.
 //
 // Exit code 0 when every check passes, 1 otherwise.
@@ -329,6 +330,7 @@ int main(int argc, char** argv) {
     ok &= manoeuvres(o);
     ok &= calm(o, 0.0);
     ok &= calm(o, 30.0);
+    ok &= all_routes(o);
     ok &= cost(o);
     std::printf(ok ? "ai bench: all checks passed\n" : "ai bench: FAILED\n");
     return ok ? 0 : 1;

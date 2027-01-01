@@ -84,6 +84,8 @@ inline Frame frame_of(const world::Kinematics& k) {
 [[nodiscard]] bool load_table(const Options& o);
 // The ground rule against pilots without sense (dives.cpp).
 [[nodiscard]] bool all_dives(const Options& o);
+// AI pilots on routes (routes.cpp).
+[[nodiscard]] bool all_routes(const Options& o);
 // Measures it anew and writes it. False if the file cannot be written.
 [[nodiscard]] bool write_load_table(const Options& o);
 
