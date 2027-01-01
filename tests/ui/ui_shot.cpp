@@ -11,6 +11,8 @@
 #include "menu.hpp"
 #include "soft_render.hpp"
 
+#include <viper/fight/flight_world.hpp>
+#include <viper/mission/route.hpp>
 #include <viper/ui/map_element.hpp>
 #include <viper/ui/ui.hpp>
 
@@ -161,7 +163,7 @@ void press(Rml::Context& context, Rml::Input::KeyIdentifier key) {
 }
 
 void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::path& data,
-                 const std::filesystem::path& theatre) {
+                 const std::filesystem::path& theatre, const viper::mission::Route& route) {
     std::vector<viper::app::ScheduledFlight> schedule;
     for (viper::app::Departure& d : viper::app::departures({}, {}, nullptr)) {
         schedule.push_back(std::move(d.line));
@@ -183,7 +185,7 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     menu.show_cover(nullptr);
     camera.shoot("cover-unnamed");
     menu.show_main();
-    menu.show_map();
+    menu.show_map({});
     const Rml::Vector2i size = context.GetDimensions();
     context.ProcessMouseMove(size.x / 3, size.y / 3, 0);
     context.Update();
@@ -191,6 +193,10 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     camera.shoot("map");
     context.ProcessMouseWheel(-6.0F, 0);
     camera.shoot("map-closer");
+    menu.show_main();
+    menu.show_map(viper::app::waypoints(route));
+    context.ProcessMouseWheel(6.0F, 0);  // back again
+    camera.shoot("map-route");
 }
 
 struct Window {
@@ -199,6 +205,36 @@ struct Window {
     const char* suffix;  // of the pictures' names
 };
 constexpr std::array<Window, 2> kWindows{{{1920, 1080, ""}, {960, 600, "-small"}}};
+
+// Null if there cannot be one.
+Rml::Context* open_context(const char* name, const Window& window) {
+    Rml::Context* const context = Rml::CreateContext(name, {window.width, window.height});
+    if (context != nullptr) {
+        context->SetDensityIndependentPixelRatio(viper::ui::scale_for(window.width, window.height));
+    }
+    return context;
+}
+
+// The main menu with a route loaded; in a context of its own, as each takes one menu.
+bool shoot_route_in_menu(const Window& window, viper::tests::SoftRender& render,
+                         const std::filesystem::path& data, const std::filesystem::path& theatre,
+                         const std::filesystem::path& out, const viper::mission::Route& route) {
+    Rml::Context* const context = open_context("route", window);
+    if (context == nullptr) {
+        return false;
+    }
+    viper::fight::Start common;
+    common.route = route;
+    std::vector<viper::app::ScheduledFlight> schedule;
+    for (viper::app::Departure& d : viper::app::departures(common, {}, nullptr)) {
+        schedule.push_back(std::move(d.line));
+    }
+    Camera camera{*context, render, out, window.suffix};
+    viper::app::Menu menu{*context, data, schedule, theatre};
+    menu.show_main();
+    camera.shoot("main_menu-route");
+    return camera.ok();
+}
 
 bool shoot_all(const Window& window, const std::filesystem::path& data,
                const std::filesystem::path& theatre, const std::filesystem::path& out,
@@ -213,11 +249,16 @@ bool shoot_all(const Window& window, const std::filesystem::path& data,
     }
     viper::ui::load_fonts(data);
     bool ok = false;
-    Rml::Context* const context = Rml::CreateContext("shot", {window.width, window.height});
+    Rml::Context* const context = open_context("shot", window);
     if (context != nullptr) {
-        context->SetDensityIndependentPixelRatio(viper::ui::scale_for(window.width, window.height));
         Camera camera{*context, render, out, window.suffix};
-        shoot_menus(*context, camera, data, theatre);
+        std::string error;
+        const auto route = viper::mission::load_route(data / "routes" / "ranges.route", error);
+        if (route) {
+            shoot_menus(*context, camera, data, theatre, *route);
+        } else {
+            camera.fail(error);
+        }
         for (const std::filesystem::path& d : documents) {
             Rml::ElementDocument* const document = context->LoadDocument(d.string());
             if (document == nullptr) {
@@ -235,7 +276,8 @@ bool shoot_all(const Window& window, const std::filesystem::path& data,
                 camera.fail("no picture of " + name);
             }
         }
-        ok = camera.ok();
+        ok =
+            camera.ok() && route && shoot_route_in_menu(window, render, data, theatre, out, *route);
     }
     Rml::Shutdown();
     return ok && complaints.count() == 0;

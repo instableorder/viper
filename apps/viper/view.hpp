@@ -14,6 +14,7 @@
 
 #include "opentrack.hpp"
 
+#include <viper/avionics/navigation.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/render/renderer.hpp>
 #include <viper/sim/geo.hpp>
@@ -80,8 +81,10 @@ public:
     void slew(double dx, double dy, double dt);
     void centre();
 
-    // The scene for this frame. With `eyes` (VR): one view per eye.
-    void build(const flight::JetView& jet, double aspect, render::Scene& scene,
+    // The scene for this frame. `destination`: for the HUD's steering, nullopt without a
+    // route. With `eyes` (VR): one view per eye.
+    void build(const flight::JetView& jet, const std::optional<avionics::Destination>& destination,
+               double aspect, render::Scene& scene,
                const std::array<xr::EyeView, 2>* eyes = nullptr) const;
     // VR: set the seated origin from the two eyes' poses (between them, yaw only).
     void set_vr_origin(const std::array<xr::EyeView, 2>& eyes);
@@ -106,9 +109,12 @@ public:
 // the left MFD then shows the placeholder; in game it shows the FCR page:
 // the radar's Track as a blip, the search state without one (review 189
 // m1; the slice's radar is always on in game).
+// `destination`: the steerpoint whose number the DED shows, and with `about_it` what else
+// there is to know about it; without a route it is always steerpoint 1.
 // `ev100`: the exposure in use, which their brightness follows.
-void build_displays(double utc_days, const flight::JetView& jet, bool in_game, double ev100,
-                    render::Scene& scene);
+void build_displays(double utc_days, const flight::JetView& jet, bool in_game,
+                    const std::optional<avionics::Destination>& destination, bool about_it,
+                    double ev100, render::Scene& scene);
 
 // Days since J2000.0 parsed from "YYYY-MM-DDTHH:MM" (UTC); nullopt if malformed.
 [[nodiscard]] std::optional<double> parse_utc(std::string_view text);

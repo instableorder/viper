@@ -5,8 +5,11 @@
 // controls in a ControlSet (axes with a value range, and actions); bindings
 // refer to them by name, and the command emitter turns them into commands
 // whose target is the control's index. Indices end up in recordings, so a
-// ControlSet may only grow at the end.
+// ControlSet may only grow at the end. An action can name a command of its own
+// instead (ActionDef::command).
 #pragma once
+
+#include <viper/sim/command.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -34,12 +37,20 @@ struct AxisDef {
     std::string_view help;
 };
 
+// What a press sends, with the value 1.
+struct OwnCommand {
+    sim::CommandType type = 0;
+    std::uint32_t target = 0;
+};
+
 struct ActionDef {
     std::string_view name;
     // Local actions are handled by the app (pause, console, binding screen)
     // and never become sim commands.
     bool local = false;
     std::string_view help;
+    // In place of the command that all actions share. Letting go then sends nothing.
+    std::optional<OwnCommand> command = std::nullopt;
 };
 
 struct ControlSet {

@@ -1,5 +1,5 @@
 // <map>: the map of a theatre (engine/map) in a screen. It draws the ground, a grid
-// with its degrees, the runways, and the marks and courses it is given. The ground is
+// with its degrees, the runways, and the marks, courses and route it is given. The ground is
 // photographs with relief, or with `look="night"` relief alone in the colours of the night.
 //
 // It draws beyond its edges: what is around it has to clip (`overflow: hidden; clip:
@@ -7,8 +7,8 @@
 //
 // Drag pans and the wheel zooms, if its style has `drag: drag`; with the focus, the
 // arrows pan, and + and - zoom. Its labels are elements <mark> with the class `lat`,
-// `lon` or `runway`, or that of a MapMark; their style must place them absolutely and let
-// the mouse through.
+// `lon`, `runway` or `waypoint`, or that of a MapMark; their style must place them absolutely and
+// let the mouse through.
 #pragma once
 
 #include <viper/map/projection.hpp>
@@ -49,10 +49,22 @@ struct MapCourse {
     map::Position to;
 };
 
+// A place on a route, with its sign on a line that joins it to the next. Its label is on the
+// outside of the turn: <mark class="waypoint">LABEL</mark>, with a common one for those that
+// are too close together to tell apart, and none under a MapMark.
+struct MapWaypoint {
+    enum class Sign : std::uint8_t { Circle, Square, Triangle };
+
+    map::Position at;
+    Sign sign = Sign::Circle;
+    std::string label;
+};
+
 struct MapContent {
-    map::Box part;  // of the map, to show at first
+    std::optional<map::Box> part;  // of the map, to show at first; nullopt: as it is
     std::vector<MapMark> marks;
     std::vector<MapCourse> courses;
+    std::vector<MapWaypoint> route;
 };
 
 class MapElement final : public Rml::Element, private Rml::EventListener {
@@ -100,6 +112,8 @@ private:
     void place_tiles();
     void draw_lines();
     void place_labels();
+    void draw_route(Rml::Mesh& mesh, const std::vector<Rml::Vector2f>& at) const;
+    void label_route(std::vector<Label>& labels) const;
     [[nodiscard]] bool marked(map::Point pixel) const;
     void show_labels(std::vector<Label> labels);
     [[nodiscard]] double dp() const;  // in pixels

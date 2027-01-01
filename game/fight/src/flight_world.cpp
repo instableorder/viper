@@ -14,7 +14,7 @@ std::vector<std::uint8_t> start_state(const Start& start, const std::filesystem:
     FlightWorld flying{world, data, ground, replace};
     flying.session.environment.atmosphere().geoid_undulation = start.geoid_undulation;
     flying.session.flight.populate(world, start.spawn);
-    (void)flying.fight.populate(world, start.bandit);
+    (void)flying.fight.populate(world, start.bandit, start.route);
     return sim::save_snapshot(world);
 }
 

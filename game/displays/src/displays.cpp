@@ -186,4 +186,20 @@ DedText cni_page(const CniInput& in) {
     return d;
 }
 
+DedText steerpoint_page(int number, const mission::Steerpoint& s) {
+    // Degrees and minutes to a thousandth, about two metres.
+    const auto angle = [](double degrees, char positive, char negative, int width) {
+        const long long all = std::llround(std::abs(degrees) * 60'000.0);
+        return std::format("{} {:0{}} {:02}.{:03}", degrees < 0.0 ? negative : positive,
+                           all / 60'000, width, all / 1000 % 60, all % 1000);
+    };
+    DedText d;
+    d[0] = std::format("     STPT {:>3}", number);
+    d[1] = "LAT  " + angle(s.lat_deg, 'N', 'S', 2);
+    d[2] = "LNG  " + angle(s.lon_deg, 'E', 'W', 3);
+    d[3] = std::format("ELEV {:.0f} FT", s.altitude_ft);
+    d[4] = "TOS  " + (s.time_s ? mission::clock_text(*s.time_s) : "--:--:--");
+    return d;
+}
+
 }  // namespace viper::displays

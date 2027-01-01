@@ -113,7 +113,10 @@ rudder, <kbd>Page Up</kbd>/<kbd>Page Down</kbd> throttle (military at 77 %,
 afterburner above), <kbd>G</kbd> gear, <kbd>B</kbd> speed brake, <kbd>W</kbd>
 wheel brakes, <kbd>N</kbd> nosewheel steering, <kbd>;</kbd> <kbd>.</kbd>
 <kbd>,</kbd> <kbd>/</kbd> <kbd>[</kbd> <kbd>]</kbd> trim, <kbd>P</kbd> pause,
-<kbd>F2</kbd> binding screen. The binding screen shows every connected
+<kbd>F2</kbd> binding screen. With `--route FILE` (as `data/routes/ranges.route`) the HUD steers
+from steerpoint to steerpoint: bank until the small circle sits on the flight path marker,
+and keep it there. <kbd>E</kbd> and <kbd>Q</kbd> go to the next and the previous one, <kbd>D</kbd> shows its
+position, altitude and time on the DED. The binding screen shows every connected
 joystick with live axes and buttons; *assign* binds the next axis moved or
 button pressed, and *Save* writes `~/.config/viper/bindings.txt`
 (`%APPDATA%\Viper\bindings.txt` on Windows), a plain text file described in

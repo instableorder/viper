@@ -262,15 +262,11 @@ void Mapper::update(double dt, const KeyboardState& keyboard, ControlFrame& out)
 
 CommandEmitter::CommandEmitter(const ControlSet& controls, sim::CommandType axis_type,
                                sim::CommandType action_type)
-    : axis_type_(axis_type),
+    : actions_(controls.actions),
+      axis_type_(axis_type),
       action_type_(action_type),
       sent_(controls.axes.size(), 0.0),
-      sent_valid_(controls.axes.size(), 0) {
-    local_.reserve(controls.actions.size());
-    for (const ActionDef& a : controls.actions) {
-        local_.push_back(a.local);
-    }
-}
+      sent_valid_(controls.axes.size(), 0) {}
 
 double CommandEmitter::quantise(double v) noexcept {
     return std::round(v / kQuantum) * kQuantum;
@@ -283,7 +279,7 @@ void CommandEmitter::resend_all() {
 void CommandEmitter::release_held(const ControlFrame& frame, sim::Tick tick,
                                   std::vector<sim::Command>& out) const {
     for (std::size_t a = 0; a < frame.held.size(); ++a) {
-        if (frame.held[a] != 0 && !local_[a]) {
+        if (frame.held[a] != 0 && !actions_[a].local && !actions_[a].command) {
             out.push_back({.tick = tick,
                            .type = action_type_,
                            .target = static_cast<std::uint32_t>(a),
@@ -306,11 +302,17 @@ void CommandEmitter::emit(const ControlFrame& frame, sim::Tick tick,
         }
     }
     for (const ActionEdge& e : frame.edges) {
-        if (e.action < local_.size() && !local_[e.action]) {
+        if (e.action >= actions_.size() || actions_[e.action].local) {
+            continue;
+        }
+        const std::optional<OwnCommand>& own = actions_[e.action].command;
+        if (!own) {
             out.push_back({.tick = tick,
                            .type = action_type_,
                            .target = static_cast<std::uint32_t>(e.action),
                            .value = e.pressed ? 1.0 : 0.0});
+        } else if (e.pressed) {
+            out.push_back({.tick = tick, .type = own->type, .target = own->target, .value = 1.0});
         }
     }
 }

@@ -38,6 +38,7 @@ struct Start {
     // of it.
     double geoid_undulation = 0.0;
     std::optional<Setup> bandit;
+    mission::Route route;  // loaded into the jet; may be empty
 };
 
 // The state a flight begins with, as a snapshot. The rest as for FlightWorld,

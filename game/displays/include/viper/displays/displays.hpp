@@ -12,6 +12,8 @@
 // Everything here is pure: the same input gives the same lines.
 #pragma once
 
+#include <viper/mission/route.hpp>
+
 #include <array>
 #include <string>
 #include <string_view>
@@ -118,5 +120,9 @@ struct CniInput {
     double seconds_of_day = 0.0;  // UTC (the system time)
 };
 [[nodiscard]] DedText cni_page(const CniInput& in);
+
+// The page about a steerpoint: its position, altitude and planned time (dashes without one).
+// No public source shows the real one, so the layout is ours.
+[[nodiscard]] DedText steerpoint_page(int number, const mission::Steerpoint& s);
 
 }  // namespace viper::displays

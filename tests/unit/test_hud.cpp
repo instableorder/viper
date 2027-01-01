@@ -113,6 +113,7 @@ VIPER_TEST("hud: the scales, numbers and cues fit the combiner glass") {
     in.gear_down = false;
     in.seeker_locked = true;
     in.shoot_cue = true;
+    in.steering = mission::Steering{.distance_nm = 999.0, .time_s = 1e6};
     constexpr double kLadderReach = 3.3;
     int outside = 0;
     for (const hud::Segment& s : hud::build(in).lines) {
