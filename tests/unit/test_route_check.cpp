@@ -63,15 +63,15 @@ double speed_after_a_minute(double altitude, double knots, double throttle,
 
 // Out and back over the ranges, at 20,000 ft, about 40 nautical miles each.
 mission::Route route_with(std::string_view last) {
-    mission::Route route;
+    mission::Plan plan;
     std::vector<mission::RouteError> errors;
     CHECK(
-        mission::parse_route("steerpoint 36.5 -115.0 alt=20000\n"
+        mission::parse_plan("steerpoint 36.5 -115.0 alt=20000\n"
                              "steerpoint 37.1667 -115.0 alt=20000\n"
                              "steerpoint 37.1667 -115.84 alt=20000 " +
                                  std::string{last} + "\nsteerpoint 36.5 -115.84 alt=20000\n",
-                             route, errors));
-    return route;
+                             plan, errors));
+    return plan.route;
 }
 
 flight::RouteCheck check(const mission::Route& route, const flight::Spawn& spawn = {}) {
@@ -176,4 +176,26 @@ VIPER_TEST("route check: wind and stores count, a slow landing does not") {
     CHECK(wall.needs[0] == Needs::Military);
     CHECK(says(wall, true, "2 to 3: "));
     CHECK(check({}).needs.empty());
+}
+
+VIPER_TEST("route check: a plan says what a flight begins with, and keeps the rest") {
+    flight::Spawn spawn;
+    spawn.loadout = two_kestrels();
+    spawn.wind_kt = 7.0;
+    const double day = spawn.epoch_days;
+    const mission::Flight before = flight::conditions(spawn);
+    CHECK(flight::set_conditions(spawn, {}).empty());
+    CHECK(flight::conditions(spawn) == before && spawn.epoch_days == day);
+
+    CHECK(flight::set_conditions(spawn, {.takeoff_s = 6 * 3600,
+                                         .wind = mission::Wind{310.0, 20.0},
+                                         .stores = "-,-,-,tank370,-,tank370,-,-,-"})
+              .empty());
+    CHECK(flight::seconds_of_day(spawn) == 6.0 * 3600.0);
+    CHECK(std::floor(spawn.epoch_days + 0.5) == std::floor(day + 0.5));
+    CHECK(spawn.loadout[3] == fm::Store::kTank370 && spawn.loadout[1] == fm::Store::kNone);
+    CHECK(flight::set_conditions(spawn, before).empty());
+    CHECK(flight::conditions(spawn) == before);
+    CHECK(!flight::set_conditions(spawn, {.takeoff_s = {}, .wind = {}, .stores = "tank370"}).empty());
+    CHECK(flight::conditions(spawn) == before);
 }

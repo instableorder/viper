@@ -38,7 +38,7 @@
 //                           the jet
 //     --check-route FILE    print the legs of a route (viper/mission/route.hpp) and whether the
 //                           jet can fly them, and quit. --date is the take-off, --loadout the
-//                           stores; without wind. Exit code 1 if it cannot, or if the file has
+//                           stores, unless the file says so. Exit code 1 if it cannot, or if the file has
 //                           errors
 //     --acmi FILE           with --world flight: write the flight as a Tacview ACMI file
 //     --sound-out FILE      with --world flight: render the cockpit sound to a WAV file
@@ -105,7 +105,7 @@ using viper::core::LogLevel;
 struct Options {
     bool flight = false;  // --world flight: the M6 F-16 world instead of the testbed
     std::string data_dir = VIPER_SOURCE_DATA_DIR;
-    double epoch_days = viper::world::kDefaultEpochDays;  // --date
+    flight::Spawn begin;  // its time (--date), wind and stores (--loadout)
     std::uint32_t entities = 1000;
     std::uint64_t seed = 20261215;
     std::optional<sim::Tick> ticks;
@@ -122,12 +122,11 @@ struct Options {
     bool no_terrain = false;
     double altitude = 0.0;
     double tas = 0.0;
-    std::string loadout;
     std::vector<std::pair<viper::fm::Store, std::string>> store_weapons;
     bool fight = false;
     fight::Setup bandit;
     viper::mission::Route route;
-    std::string check_route;
+    bool check_route = false;
     std::string acmi;
     std::string sound_out;
     std::string sound_tuning;
@@ -178,7 +177,7 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--date") {
             const auto d = sim::parse_utc_days(value());
             ok = d.has_value();
-            o.epoch_days = d.value_or(o.epoch_days);
+            o.begin.epoch_days = d.value_or(o.begin.epoch_days);
         } else if (a == "--seed") {
             ok = parse_number(value(), o.seed);
         } else if (a == "--seconds") {
@@ -220,8 +219,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
         } else if (a == "--tas") {
             ok = parse_number(value(), o.tas) && o.tas >= 0.0;
         } else if (a == "--loadout") {
-            o.loadout = value();
-            ok = viper::fm::parse_loadout(o.loadout).has_value();
+            const auto loadout = viper::fm::parse_loadout(value());
+            ok = loadout.has_value();
+            o.begin.loadout = loadout.value_or(o.begin.loadout);
         } else if (a == "--store-weapon") {
             const std::string_view v = value();
             const auto eq = v.find('=');
@@ -237,17 +237,18 @@ std::optional<Options> parse_args(int argc, char** argv) {
             const std::optional<fight::Setup> bandit = fight::parse_bandit(value());
             ok = bandit.has_value();
             o.bandit = bandit.value_or(o.bandit);
-        } else if (a == "--route") {
+        } else if (a == "--route" || a == "--check-route") {
             std::string error;
-            const auto route = viper::mission::load_route(value(), error);
-            if (!route) {
+            const auto plan = viper::mission::load_plan(value(), error);
+            if (plan) {
+                error = flight::set_conditions(o.begin, plan->flight);
+            }
+            if (!plan || !error.empty()) {
                 std::fprintf(stderr, "%s\n", error.c_str());
                 return std::nullopt;
             }
-            o.route = *route;
-        } else if (a == "--check-route") {
-            o.check_route = value();
-            ok = !o.check_route.empty();
+            o.route = plan->route;
+            o.check_route = a == "--check-route";
         } else if (a == "--acmi") {
             o.acmi = value();
         } else if (a == "--console-script") {
@@ -334,12 +335,9 @@ fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService
     fight::Start start;
     start.seed = o.seed;
     flight::Spawn& spawn = start.spawn;
-    spawn.epoch_days = o.epoch_days;
+    spawn = o.begin;
     spawn.altitude = o.altitude;
     spawn.tas = o.tas;
-    if (!o.loadout.empty()) {
-        spawn.loadout = viper::fm::parse_loadout(o.loadout).value_or(spawn.loadout);
-    }
     if (ground != nullptr) {
         const sim::Angle latitude = sim::degrees(spawn.lat_deg);
         const sim::Angle longitude = sim::degrees(spawn.lon_deg);
@@ -401,25 +399,19 @@ int run_sound_demo(const Options& o) {
 
 int run_check_route(const Options& o) {
     namespace mission = viper::mission;
-    std::string error;
-    const std::optional<mission::Route> route = mission::load_route(o.check_route, error);
-    if (!route) {
-        VIPER_LOG_ERROR("headless", "{}", error);
-        return 1;
-    }
     const flight::Spawn spawn = start_of(o, nullptr).spawn;
     flight::RouteCheck check;
     try {
         check = flight::check_route(
-            *route, spawn, viper::fm::F16Data::load(std::filesystem::path{o.data_dir} / "fm"));
+            o.route, spawn, viper::fm::F16Data::load(std::filesystem::path{o.data_dir} / "fm"));
     } catch (const std::exception& e) {
         VIPER_LOG_ERROR("headless", "cannot read the flight model: {}", e.what());
         return 1;
     }
     const double begin_s = flight::seconds_of_day(spawn);
     std::printf(" #  %-10s  ALT FT    KT   HDG     NM  TOS\n", "STPT");
-    for (std::size_t i = 0; i < route->size(); ++i) {
-        const mission::Steerpoint& s = (*route)[i];
+    for (std::size_t i = 0; i < o.route.size(); ++i) {
+        const mission::Steerpoint& s = o.route[i];
         std::string leg(18, ' ');
         double arrival = begin_s;
         if (i > 0) {
@@ -600,11 +592,11 @@ int main(int argc, char** argv) {
     so.args.assign(argv, argv + argc);
     const platform::Session session{so};
 
-    if (!o.check_route.empty()) {
+    if (o.check_route) {
         return run_check_route(o);
     }
     if (!o.flight && o.replay.empty() &&
-        (o.altitude != 0.0 || o.tas != 0.0 || !o.loadout.empty() || !o.store_weapons.empty() ||
+        (o.altitude != 0.0 || o.tas != 0.0 || o.begin.loadout != flight::Spawn{}.loadout || !o.store_weapons.empty() ||
          o.fight || !o.route.empty())) {
         VIPER_LOG_WARN(
             "headless",

@@ -9,6 +9,7 @@
 #include <viper/ui/ui.hpp>
 
 #include <RmlUi/Core.h>
+#include <cstdio>
 #include <filesystem>
 #include <utility>
 #include <vector>
@@ -42,11 +43,26 @@ public:
     void SetScissorRegion(Rml::Rectanglei /*region*/) override {}
 };
 
+// The game's screens give RmlUi nothing to complain about.
+class NoComplaints final : public Rml::SystemInterface {
+public:
+    bool LogMessage(Rml::Log::Type type, const Rml::String& message) override {
+        if (type == Rml::Log::LT_ERROR || type == Rml::Log::LT_ASSERT ||
+            type == Rml::Log::LT_WARNING) {
+            std::fprintf(stderr, "RmlUi: %s\n", message.c_str());
+            CHECK(type == Rml::Log::LT_MAX);  // never
+        }
+        return true;
+    }
+};
+
 struct RmlUi {
+    NoComplaints system;
     NoPictures render;
     Rml::Context* context = nullptr;
 
     RmlUi() {
+        Rml::SetSystemInterface(&system);
         Rml::SetRenderInterface(&render);
         CHECK(Rml::Initialise());
         viper::ui::load_fonts(VIPER_DATA_DIR);

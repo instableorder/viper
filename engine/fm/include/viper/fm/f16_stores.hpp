@@ -34,6 +34,8 @@ inline constexpr std::size_t kStoreKinds = static_cast<std::size_t>(Store::kCoun
 // in the certified loadings of NASA CR-172354 table 11 and NASA TM 4646;
 // anything else is refused (no value).
 [[nodiscard]] std::optional<std::array<Store, kStations>> parse_loadout(std::string_view text);
+// parse_loadout(format_loadout(l)) gives l, if it is one that can be.
+[[nodiscard]] std::string format_loadout(const std::array<Store, kStations>& loadout);
 
 // One kind of store (data/fm/stores/<name>.csv).
 struct StoreData {

@@ -28,6 +28,11 @@ struct RouteCheck {
 // When a flight begins, seconds of the day (UTC).
 [[nodiscard]] double seconds_of_day(const Spawn& spawn) noexcept;
 
+// What a flight begins with, for a plan, and the other way round: what the plan does not say stays
+// as it is, and so does the date. Empty: done, else what is wrong with it.
+[[nodiscard]] mission::Flight conditions(const Spawn& spawn);
+[[nodiscard]] std::string set_conditions(Spawn& spawn, const mission::Flight& flight);
+
 // `spawn` gives time, wind and stores of the flight. Not considered: fuel, turns, and the time
 // it takes to change speed.
 [[nodiscard]] RouteCheck check_route(const mission::Route& route, const Spawn& spawn,

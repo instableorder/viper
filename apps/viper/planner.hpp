@@ -4,7 +4,8 @@
 //
 // With the mouse: a click on the map adds a steerpoint after the selected one, and steerpoints can
 // be dragged. A click on a value in the table is for typing another one. Keys: the arrows select,
-// Enter types, Tab and the arrows lead from value to value; Ins, Del, Ctrl+Z, Ctrl+Y, + and -.
+// Enter types, Tab and the arrows lead from value to value, Tab also to what is above and below;
+// Ins, Del, Ctrl+Z, Ctrl+Y, + and -.
 #pragma once
 
 #include "plan_check.hpp"
@@ -36,7 +37,8 @@ namespace viper::app {
 
 class Planner final : private ui::MapListener, private Rml::EventListener {
 public:
-    // `common`: time, wind and stores of the flight, and the route to begin with, if it has one.
+    // `common`: the date of the flight, and what to begin with: time, wind and stores, and the
+    // route, if it has one.
     // `choose`: hears what one chose: "fly-plan" or "back".
     Planner(Rml::Context& context, const std::filesystem::path& data, const fight::Start& common,
             std::function<void(std::string_view)> choose);
@@ -82,6 +84,9 @@ private:
         std::string text;
     };
 
+    // From a list over the table.
+    enum class Choosing : std::uint8_t { Nothing, Stores };
+
     void ground_clicked(const map::Position& at) override;
     void waypoint_pressed(std::size_t i) override;
     void waypoint_dragged(std::size_t i, const map::Position& to) override;
@@ -97,8 +102,13 @@ private:
     // After something was done with a key: the selected line has them again.
     void done(bool changed);
 
-    // `what`: as the key of mission::set_value().
+    void choose_from(Choosing what);
+    void pick(std::size_t i);
+
+    // `what`: as the key of mission::set_value(). In the table, or what the flight begins with.
     void type(std::size_t i, const std::string& what);
+    void type_flight(const std::string& what);
+    void open_field(Rml::Element& cell, const std::string& what, const std::string& text);
     void type_next(int identifier);
     [[nodiscard]] bool typed(bool keep_if_wrong);
     void leave_field();
@@ -114,7 +124,7 @@ private:
     std::function<void(std::string_view)> choose_;
     Rml::ElementDocument* document_ = nullptr;
     Rml::DataModelHandle model_;
-    flight::Spawn spawn_;
+    flight::Spawn spawn_;  // as the plan says
     mission::PlanEditor editor_;
     PlanCheck check_;
     std::uint64_t asked_;      // the revision that was last asked about
@@ -126,6 +136,8 @@ private:
     bool reveal_ = false;      // the selected line, if it is out of sight
     bool focus_ = false;       // the same line gets the keys
     bool air_wanted_ = false;
+    Choosing choosing_ = Choosing::Nothing;
+    bool focus_choice_ = false;  // the one that is on, or the first, gets the keys
 
     // What the screen shows.
     std::vector<Line> lines_;
@@ -133,6 +145,8 @@ private:
     std::vector<Remark> remarks_;
     bool has_warning_ = false;
     std::string message_;
+    std::vector<std::string> choices_;
+    int chosen_ = -1;
     std::string selected_number_;
     std::string selected_name_;
     std::string position_;

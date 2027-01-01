@@ -3,6 +3,7 @@
 #include "departures.hpp"
 
 #include <viper/flight/route_check.hpp>
+#include <viper/fm/f16_stores.hpp>
 #include <viper/mission/timetable.hpp>
 #include <viper/sim/sun.hpp>
 
@@ -33,6 +34,20 @@ struct Value {
 constexpr std::array<Value, 4> kValues{
     {{"name", ".who"}, {"alt", ".alt"}, {"speed", ".speed"}, {"time", ".time"}}};
 
+// What one can hang on the jet here. --loadout knows more.
+constexpr std::array<const char*, 6> kLoadouts{
+    "-,-,-,-,-,-,-,-,-",
+    "-,kestrel,-,-,-,-,-,kestrel,-",
+    "kestrel,kestrel,-,-,-,-,-,kestrel,kestrel",
+    "-,-,-,tank370,-,tank370,-,-,-",
+    "-,kestrel,-,tank370,-,tank370,-,kestrel,-",
+    "kestrel,kestrel,-,tank370,-,tank370,-,kestrel,kestrel",
+};
+
+bool of_the_flight(std::string_view what) {
+    return what == "takeoff" || what == "wind";
+}
+
 const char* kind_name(Kind kind) {
     switch (kind) {
         case Kind::Turn: break;
@@ -55,15 +70,15 @@ std::string course_text(double degrees) {
     return std::format("{:03.0f}\u00b0", std::fmod(std::round(degrees), 360.0));
 }
 
-// "15 OCT 2026" of "2026-10-15T18:30:00Z".
+// "15 OCT 26" of "2026-10-15T18:30:00Z".
 std::string date_text(const std::string& utc) {
     constexpr std::array<const char*, 12> kMonths{"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
                                                   "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
     const auto month = static_cast<std::size_t>((utc[5] - '0') * 10 + utc[6] - '0');
-    return std::format("{} {} {}", utc.substr(8, 2), kMonths.at(month - 1), utc.substr(0, 4));
+    return std::format("{} {} {}", utc.substr(8, 2), kMonths.at(month - 1), utc.substr(2, 2));
 }
 
-// As the route file has it: 14000 for 14,000, 18:50 for 1850, TARGET for target.
+// As the route file has it: 14000 for 14,000, 18:50 for 1850, 310/20 for 31020, TARGET for target.
 std::string as_in_the_file(const std::string& what, std::string text) {
     std::erase_if(text, [&](char c) { return c == ',' && what != "name"; });
     while (!text.empty() && text.back() == ' ') {
@@ -74,7 +89,15 @@ std::string as_in_the_file(const std::string& what, std::string text) {
         std::ranges::transform(text, text.begin(), [](char c) {
             return static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         });
-    } else if (what == "time" && (text.size() == 4 || text.size() == 6) &&
+    } else if (what == "wind") {
+        std::ranges::transform(text, text.begin(), [](char c) {
+            return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        });
+        const bool digits = text.find_first_not_of("0123456789") == std::string::npos;
+        if (digits && text.size() > 3) {
+            text.insert(3, "/");
+        }
+    } else if ((what == "time" || what == "takeoff") && (text.size() == 4 || text.size() == 6) &&
                text.find(':') == std::string::npos) {
         for (std::size_t at = text.size() - 2; at > 0; at -= 2) {
             text.insert(at, ":");
@@ -123,6 +146,9 @@ void Planner::bind() {
     remark.RegisterMember("warning", &Remark::warning);
     remark.RegisterMember("text", &Remark::text);
     model.RegisterArray<std::vector<Remark>>();
+    model.RegisterArray<std::vector<std::string>>();
+    model.Bind("choices", &choices_);
+    model.Bind("chosen", &chosen_);
     model.Bind("lines", &lines_);
     model.Bind("selected", &selected_);
     model.Bind("remarks", &remarks_);
@@ -159,6 +185,13 @@ void Planner::bind() {
     on("edit", [this, index](const Rml::VariantList& with) {
         type(index(with), with.at(1).Get<Rml::String>());
     });
+    // Not at once: with Enter its line break would follow into the field.
+    on("edit_flight",
+       [this](const Rml::VariantList& with) { type_wanted_ = with.at(0).Get<Rml::String>(); });
+    on("choose_stores", [this](const Rml::VariantList&) {
+        choose_from(choosing_ == Choosing::Stores ? Choosing::Nothing : Choosing::Stores);
+    });
+    on("pick", [this, index](const Rml::VariantList& with) { pick(index(with)); });
     on("next_kind", [this, index](const Rml::VariantList& with) {
         select(index(with));
         next_kind();
@@ -201,6 +234,7 @@ void Planner::attach(Rml::ElementDocument* document) {
 
 void Planner::opened(std::string problem) {
     message_ = problem.empty() ? "" : "No start: " + problem;
+    choose_from(Choosing::Nothing);
     changed_ = true;
     reveal_ = true;
     focus_ = true;
@@ -213,10 +247,12 @@ std::optional<std::size_t> Planner::in_the_air_at() const noexcept {
 // --- what one does ------------------------------------------------------------------------------
 
 void Planner::ground_clicked(const map::Position& at) {
+    choose_from(Choosing::Nothing);
     insert({at.lat_deg, at.lon_deg});
 }
 
 void Planner::waypoint_pressed(std::size_t i) {
+    choose_from(Choosing::Nothing);
     select(i);
 }
 
@@ -230,6 +266,13 @@ void Planner::waypoint_dropped() {
 
 void Planner::key(int identifier, bool ctrl) {
     if (typing()) {
+        return;
+    }
+    if (choosing_ != Choosing::Nothing) {
+        if (identifier == Rml::Input::KI_ESCAPE) {
+            choose_from(Choosing::Nothing);
+            focus_ = true;
+        }
         return;
     }
     constexpr double kZoom = 1.5;
@@ -336,8 +379,40 @@ void Planner::next_kind() {
     changed_ = true;
 }
 
-// --- typing
-// ---------------------------------------------------------------------------------------
+// --- picking from a list -------------------------------------------------------------------------
+
+void Planner::choose_from(Choosing what) {
+    if (what == Choosing::Nothing && choosing_ == what) {
+        return;
+    }
+    choosing_ = what;
+    choices_.clear();
+    chosen_ = -1;
+    if (what == Choosing::Stores) {
+        for (const char* const text : kLoadouts) {
+            const auto loadout = fm::parse_loadout(text);
+            if (loadout) {
+                if (plan().flight.stores == text) {
+                    chosen_ = static_cast<int>(choices_.size());
+                }
+                choices_.push_back(stores_text(*loadout));
+            }
+        }
+    }
+    focus_choice_ = !choices_.empty();
+    changed_ = true;
+}
+
+void Planner::pick(std::size_t i) {
+    const Choosing from = choosing_;
+    choose_from(Choosing::Nothing);
+    if (from == Choosing::Stores && i < kLoadouts.size()) {
+        message_ = editor_.change_flight("stores", kLoadouts.at(i));
+    }
+    focus_ = true;
+}
+
+// --- typing --------------------------------------------------------------------------------------
 
 Rml::Element* Planner::line(std::size_t i) const {
     Rml::ElementList lines;
@@ -361,19 +436,47 @@ void Planner::type(std::size_t i, const std::string& what) {
     select(i);
     const auto value = std::ranges::find(kValues, what, &Value::name);
     Rml::Element* const row = line(i);
-    Rml::Element* const dock = document_->GetElementById("dock");
-    if (value == kValues.end() || row == nullptr || dock == nullptr || field() == nullptr ||
-        (i == 0 && what != "name")) {
-        return;
-    }
-    Rml::Element* const cell = row->QuerySelector(value->cell);
-    if (cell == nullptr) {
+    Rml::Element* const cell =
+        value != kValues.end() && row != nullptr ? row->QuerySelector(value->cell) : nullptr;
+    if (cell == nullptr || (i == 0 && what != "name")) {
         return;
     }
     row->ScrollIntoView({Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest});
-    const Rml::Vector2f at = cell->GetAbsoluteOffset(Rml::BoxArea::Border) -
+    const mission::Steerpoint& s = editor_.steerpoint();
+    std::string text = s.name;
+    if (what == "alt") {
+        text = std::format("{:.0f}", s.altitude_ft);
+    } else if (what == "speed") {
+        text = s.speed_kt ? std::format("{:.0f}", *s.speed_kt) : "";
+    } else if (what == "time") {
+        text = s.time_s ? mission::clock_text(*s.time_s) : "";
+    }
+    open_field(*cell, what, text);
+}
+
+void Planner::type_flight(const std::string& what) {
+    if (typing()) {
+        (void)typed(false);
+    }
+    Rml::Element* const cell = document_->GetElementById(what);
+    if (cell != nullptr) {
+        open_field(*cell, what,
+                   what == "takeoff"
+                       ? mission::clock_text(flight::seconds_of_day(spawn_)).substr(0, 5)
+                       : std::format("{:03.0f}/{:.0f}", spawn_.wind_from_deg, spawn_.wind_kt));
+    }
+}
+
+// Over the value, which has the class `left` if it stands on the left.
+void Planner::open_field(Rml::Element& cell, const std::string& what, const std::string& text) {
+    Rml::Element* const dock = document_->GetElementById("dock");
+    if (dock == nullptr || field() == nullptr) {
+        return;
+    }
+    choose_from(Choosing::Nothing);
+    const Rml::Vector2f at = cell.GetAbsoluteOffset(Rml::BoxArea::Border) -
                              dock->GetAbsoluteOffset(Rml::BoxArea::Padding);
-    const Rml::Vector2f size = cell->GetBox().GetSize(Rml::BoxArea::Border);
+    const Rml::Vector2f size = cell.GetBox().GetSize(Rml::BoxArea::Border);
     const float taller = std::round(3.0F * context_.GetDensityIndependentPixelRatio());
     Rml::ElementFormControlInput& input = *field();
     const auto set = [&input](Rml::PropertyId id, float pixels) {
@@ -384,18 +487,8 @@ void Planner::type(std::size_t i, const std::string& what) {
     set(Rml::PropertyId::Width, size.x);
     set(Rml::PropertyId::Height, size.y + 2.0F * taller);
     input.SetProperty(Rml::PropertyId::Display, Rml::Style::Display::Block);
-    input.SetClass("left", what == "name");
+    input.SetClass("left", cell.IsClassSet("left"));
     input.SetClass("wrong", false);
-
-    const mission::Steerpoint& s = editor_.steerpoint();
-    std::string text = s.name;
-    if (what == "alt") {
-        text = std::format("{:.0f}", s.altitude_ft);
-    } else if (what == "speed") {
-        text = s.speed_kt ? std::format("{:.0f}", *s.speed_kt) : "";
-    } else if (what == "time") {
-        text = s.time_s ? mission::clock_text(*s.time_s) : "";
-    }
     input.SetValue(text);
     typed_ = what;
     (void)input.Focus();
@@ -405,7 +498,9 @@ void Planner::type(std::size_t i, const std::string& what) {
 // Takes over what was typed. False if it was wrong; the field stays then, or the value is as it
 // was.
 bool Planner::typed(bool keep_if_wrong) {
-    const std::string problem = editor_.change(typed_, as_in_the_file(typed_, field()->GetValue()));
+    const std::string value = as_in_the_file(typed_, field()->GetValue());
+    const std::string problem = of_the_flight(typed_) ? editor_.change_flight(typed_, value)
+                                                      : editor_.change(typed_, value);
     message_ = problem;
     changed_ = true;
     if (!problem.empty() && keep_if_wrong) {
@@ -425,6 +520,14 @@ void Planner::type_next(int identifier) {
     const std::string what = typed_;
     const std::size_t i = editor_.selected();
     if (!typed(true)) {
+        return;
+    }
+    if (of_the_flight(what)) {
+        if (identifier == Rml::Input::KI_TAB && what == "takeoff") {
+            type_flight("wind");
+        } else {
+            focus_ = true;
+        }
         return;
     }
     const std::size_t last = plan().route.size() - 1;
@@ -476,8 +579,7 @@ void Planner::ProcessEvent(Rml::Event& event) {
     event.StopPropagation();
 }
 
-// --- what one sees
-// --------------------------------------------------------------------------------
+// --- what one sees -------------------------------------------------------------------------------
 
 void Planner::update() {
     if (document_ == nullptr) {
@@ -495,7 +597,20 @@ void Planner::update() {
         }
     }
     if (!type_wanted_.empty()) {
-        type(editor_.selected(), std::exchange(type_wanted_, {}));
+        const std::string what = std::exchange(type_wanted_, {});
+        if (of_the_flight(what)) {
+            type_flight(what);
+        } else {
+            type(editor_.selected(), what);
+        }
+    }
+    if (focus_choice_ && !changed_) {
+        focus_choice_ = false;
+        Rml::Element* choice = document_->QuerySelector("#choices key.on");
+        choice = choice != nullptr ? choice : document_->QuerySelector("#choices key");
+        if (choice != nullptr) {
+            (void)choice->Focus(true);
+        }
     }
     std::optional<PlanCheck::Answer> answer = check_.take();
     if (answer && answer->number == editor_.revision()) {
@@ -521,6 +636,7 @@ void Planner::update() {
 
 void Planner::refresh() {
     changed_ = false;
+    (void)flight::set_conditions(spawn_, plan().flight);
     const mission::Route& route = plan().route;
     const double begin = flight::seconds_of_day(spawn_);
     const mission::Timetable table = mission::timetable(route, begin);

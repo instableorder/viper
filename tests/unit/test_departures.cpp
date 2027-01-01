@@ -98,9 +98,10 @@ VIPER_TEST("departures: the route is on the map of every flight, and all of it i
     using Sign = viper::ui::MapWaypoint::Sign;
     std::string error;
     fight::Start common;
-    common.route = viper::mission::load_route(
+    common.route = viper::mission::load_plan(
                        std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route", error)
-                       .value_or(viper::mission::Route{});
+                       .value_or(viper::mission::Plan{})
+                       .route;
     for (const Departure& d : viper::app::departures(common, fight::Setup{}, nullptr)) {
         CHECK(d.start.route == common.route);
         const viper::ui::MapContent& map = d.line.on_the_map;

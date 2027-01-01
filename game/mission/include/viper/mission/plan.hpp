@@ -1,4 +1,4 @@
-// The plan of a flight, and the changes that one makes to it in the planner.
+// The changes that one makes to a plan in the planner.
 #pragma once
 
 #include <viper/mission/route.hpp>
@@ -12,12 +12,6 @@
 #include <vector>
 
 namespace viper::mission {
-
-struct Plan {
-    Route route;  // the first steerpoint is where one takes off
-
-    friend bool operator==(const Plan&, const Plan&) = default;
-};
 
 struct Place {
     double lat_deg = 0.0;
@@ -50,6 +44,8 @@ public:
     void drop() noexcept { moving_.reset(); }
     // Of the selected one, as set_value(). Empty: done, else what is wrong.
     std::string change(std::string_view key, std::string_view value);
+    // What the flight begins with, in the same way.
+    std::string change_flight(std::string_view key, std::string_view value);
     void replace(Plan plan);
 
     [[nodiscard]] bool can_undo() const noexcept { return !before_.empty(); }

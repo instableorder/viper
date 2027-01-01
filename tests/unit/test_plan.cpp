@@ -26,7 +26,7 @@ Plan at_nellis() {
     s.lon_deg = -115.046;
     s.altitude_ft = 1870.0;
     s.name = "NELLIS";
-    return {{s}};
+    return {{s}, {}};
 }
 
 }  // namespace
@@ -116,6 +116,9 @@ VIPER_TEST("plan: whatever one does, the file can hold it, and undo leads back")
     constexpr std::array<std::string_view, 5> kKeys{"alt", "speed", "time", "kind", "name"};
     constexpr std::array<std::string_view, 9> kValues{
         "", "450", "18:50", "18:50:30", "target", "turn", "first go", "#1", "a=b \"c\""};
+    constexpr std::array<std::string_view, 4> kFlightKeys{"takeoff", "wind", "stores", "date"};
+    constexpr std::array<std::string_view, 6> kFlightValues{"",      "06:30", "310/20",
+                                                            "5.5/7.25", "calm",  "-,x y,\""};
     viper::core::Pcg32 random{20270101, 1};
     const auto any = [&random](std::size_t below) {
         return static_cast<std::size_t>(random.next_below(static_cast<std::uint32_t>(below)));
@@ -125,7 +128,7 @@ VIPER_TEST("plan: whatever one does, the file can hold it, and undo leads back")
         std::vector<Plan> seen{e.plan()};
         for (int i = 0; i < 150; ++i) {
             const mission::Place at{36.0 + 0.0001 * static_cast<double>(any(20'000)), -116.0};
-            switch (any(6)) {
+            switch (any(7)) {
                 case 0:
                 case 1: (void)e.insert(at); break;
                 case 2: (void)e.remove(); break;
@@ -134,6 +137,10 @@ VIPER_TEST("plan: whatever one does, the file can hold it, and undo leads back")
                     (void)e.move(any(26), at);
                     e.drop();
                     break;
+                case 5:
+                    (void)e.change_flight(kFlightKeys[any(kFlightKeys.size())],
+                                          kFlightValues[any(kFlightValues.size())]);
+                    break;
                 default: (void)e.change(kKeys[any(kKeys.size())], kValues[any(kValues.size())]);
             }
             if (e.plan() != seen.back()) {
@@ -141,11 +148,11 @@ VIPER_TEST("plan: whatever one does, the file can hold it, and undo leads back")
             }
             e.select(any(26));
         }
-        mission::Route read;
+        Plan read;
         std::vector<mission::RouteError> errors;
-        CHECK(mission::parse_route(mission::format_route(e.plan().route), read, errors));
-        CHECK(read == e.plan().route);
-        CHECK(read.size() <= mission::kMostSteerpoints);
+        CHECK(mission::parse_plan(mission::format_plan(e.plan()), read, errors));
+        CHECK(read == e.plan());
+        CHECK(read.route.size() <= mission::kMostSteerpoints);
         for (auto plan = seen.rbegin(); plan != seen.rend(); ++plan) {
             while (e.plan() != *plan && e.undo()) {
             }

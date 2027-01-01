@@ -246,7 +246,7 @@ std::vector<Departure> departures(const fight::Start& common, const fight::Setup
 
 mission::Plan first_plan(const fight::Start& common) {
     if (!common.route.empty()) {
-        return {common.route};
+        return {common.route, flight::conditions(common.spawn)};
     }
     constexpr double kFieldElevation = 1870.0;  // feet
     fight::Start start;
@@ -256,7 +256,7 @@ mission::Plan first_plan(const fight::Start& common) {
     nellis.lon_deg = std::round(start.spawn.lon_deg * 1e4) / 1e4;
     nellis.altitude_ft = kFieldElevation;
     nellis.name = "NELLIS";
-    return {{nellis}};
+    return {{nellis}, flight::conditions(common.spawn)};
 }
 
 Departure planned_flight(const fight::Start& common, const mission::Plan& plan,
@@ -266,6 +266,8 @@ Departure planned_flight(const fight::Start& common, const mission::Plan& plan,
     fight::Start start = common;
     start.bandit.reset();
     start.route = route;
+    // The planner takes no stores that are none.
+    (void)flight::set_conditions(start.spawn, plan.flight);
     begin_on_the_runway(start, ground);
     std::string place = "Runway 03L";
     const double take_off = flight::seconds_of_day(start.spawn);

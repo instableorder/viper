@@ -227,6 +227,12 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     press(context, Rml::Input::KI_RETURN);
     settle();
     camera.shoot("planner-too-fast");
+    Rml::ElementDocument* const document = context.GetFocusElement()->GetOwnerDocument();
+    document->GetElementById("stores")->Click();
+    settle();
+    camera.shoot("planner-stores");
+    press(context, Rml::Input::KI_ESCAPE);
+    settle();
 }
 
 struct Window {
@@ -283,9 +289,9 @@ bool shoot_all(const Window& window, const std::filesystem::path& data,
     if (context != nullptr) {
         Camera camera{*context, render, out, window.suffix};
         std::string error;
-        const auto route = viper::mission::load_route(data / "routes" / "ranges.route", error);
-        if (route) {
-            shoot_menus(*context, camera, data, theatre, *route);
+        const auto plan = viper::mission::load_plan(data / "routes" / "ranges.route", error);
+        if (plan) {
+            shoot_menus(*context, camera, data, theatre, plan->route);
         } else {
             camera.fail(error);
         }
@@ -306,8 +312,8 @@ bool shoot_all(const Window& window, const std::filesystem::path& data,
                 camera.fail("no picture of " + name);
             }
         }
-        ok =
-            camera.ok() && route && shoot_route_in_menu(window, render, data, theatre, out, *route);
+        ok = camera.ok() && plan &&
+             shoot_route_in_menu(window, render, data, theatre, out, plan->route);
     }
     Rml::Shutdown();
     return ok && complaints.count() == 0;

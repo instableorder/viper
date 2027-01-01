@@ -41,9 +41,10 @@ constexpr auto kDelete = Rml::Input::KI_DELETE;
 
 mission::Route example() {
     std::string error;
-    return mission::load_route(std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route",
-                               error)
-        .value_or(mission::Route{});
+    return mission::load_plan(std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route",
+                              error)
+        .value_or(mission::Plan{})
+        .route;
 }
 
 fight::Start with_route(mission::Route route) {
@@ -299,19 +300,19 @@ VIPER_TEST("planner: a time that cannot be met is marked, with the earliest that
     Desk desk{kUsual, with_route(example())};
     desk.menu.planner()->wait_for_check();
     desk.settle();
-    CHECK(desk.find("stpt.bad").empty());
+    CHECK(desk.find(".speed.bad").empty());
     CHECK(desk.find(".remarks.bad").empty());
     desk.click(desk.middle_of("stpt .time", 8));
     desk.write("18:41");
     (void)desk.press({kEnter});
     desk.menu.planner()->wait_for_check();
     desk.settle();
-    CHECK(desk.find("stpt.bad").size() == 7);
+    CHECK(desk.find(".speed.bad").size() == 7);
     CHECK(desk.find(".remarks.bad p").size() == 2);
     desk.click(desk.middle_of(".keys key", 3));  // Undo
     desk.menu.planner()->wait_for_check();
     desk.settle();
-    CHECK(desk.find("stpt.bad").empty());
+    CHECK(desk.find(".speed.bad").empty());
 }
 
 VIPER_TEST(
@@ -350,7 +351,7 @@ VIPER_TEST("planner: a planned flight begins where and when the plan says") {
     const std::filesystem::path data{VIPER_DATA_DIR};
     fight::Start common = with_route({});
     common.bandit = fight::Setup{};
-    const mission::Plan plan{example()};
+    const mission::Plan plan{example(), {}};
     const auto begin = [&](const std::optional<std::size_t>& at) {
         const app::Departure d = app::planned_flight(common, plan, at, nullptr);
         sim::World world{1};
@@ -384,4 +385,54 @@ VIPER_TEST("planner: a planned flight begins where and when the plan says") {
     // The first steerpoint is the runway's, and so is one that there is not.
     CHECK(begin(0).second == 2);
     CHECK(begin(99).second == 2);
+}
+
+VIPER_TEST("planner: take-off time and wind are typed, stores are picked") {
+    for (const Window& window : {kUsual, kSmall}) {
+        Desk desk{window, with_route(example())};
+        const auto plan = [&desk]() -> const mission::Plan& { return desk.menu.planner()->plan(); };
+        desk.click(desk.middle_of("#takeoff", 0));
+        desk.settle();
+        CHECK(desk.field_is_over("#takeoff", 0));
+        desk.write("1815");
+        (void)desk.press({kTab});
+        CHECK(plan().flight.takeoff_s == (18 * 60 + 15) * 60);
+        CHECK(desk.find("stpt .time")[0]->GetInnerRML() == "18:15:00");
+        CHECK(desk.field_is_over("#wind", 0));
+        desk.write("31020");
+        (void)desk.press({kEnter});
+        desk.settle();
+        CHECK((plan().flight.wind == mission::Wind{310.0, 20.0}));
+        CHECK(desk.text_of("#wind") == "310/20");
+
+        desk.click(desk.middle_of("#wind", 0));
+        desk.settle();
+        desk.write("north");
+        (void)desk.press({kEnter});
+        CHECK(desk.find("#field.wrong").size() == 1);
+        (void)desk.press({kEsc});
+        desk.settle();
+        CHECK(desk.text_of("#wind") == "310/20");
+
+        desk.click(desk.middle_of("#stores", 0));
+        desk.settle();
+        CHECK(desk.find("#choices key").size() == 6);
+        // Keys are for the list now, and not for the steerpoints below it.
+        CHECK(desk.press({kDelete, kDown, kDown, kEnter}) == Choice::None);
+        desk.settle();
+        CHECK(desk.route().size() == 14);
+        CHECK(desk.find("#choices").empty());
+        CHECK(plan().flight.stores == "kestrel,kestrel,-,-,-,-,-,kestrel,kestrel");
+        CHECK(desk.text_of("#stores") == "4 Kestrel");
+        desk.click(desk.middle_of("#stores", 0));
+        desk.settle();
+        CHECK(desk.press({kEsc}) == Choice::None);  // closes the list, not the planner
+        CHECK(desk.find("#choices").empty());
+        desk.ctrl(Rml::Input::KI_Z);
+        CHECK(desk.text_of("#stores") == "Clean");
+
+        const app::Departure d = app::planned_flight({}, plan(), std::nullopt, nullptr);
+        CHECK(d.start.spawn.wind_kt == 20.0);
+        CHECK(d.line.time == "18:15");
+    }
 }
