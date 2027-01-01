@@ -2,7 +2,10 @@
 // checks it, and writes Tacview files to look at (PREFIX before their names).
 //
 //   viper_ai_bench [--data DIR] [--acmi PREFIX]
+//   viper_ai_bench --measure     write data/ai/f16_load.csv anew, after a change of the flight
+//   model
 //
+// load table: that file against the flight model (load_table.cpp).
 // manoeuvres: what F16Vehicle makes of a Manoeuvre, without anything that decides: a break turn,
 // a slice, a loop and reversals, at three speeds, twelve jets in one world.
 // calm: an AI pilot holds a track, an altitude and a speed, turns by 90 degrees, climbs by
@@ -10,10 +13,10 @@
 // cost: what 16 of them take of a tick.
 //
 // Exit code 0 when every check passes, 1 otherwise.
+#include "bench.hpp"
+
 #include <viper/ai/pilot.hpp>
 #include <viper/core/dmath.hpp>
-#include <viper/fight/acmi_log.hpp>
-#include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/flight/manoeuvre.hpp>
 #include <viper/sim/geo.hpp>
@@ -25,14 +28,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
 
+using namespace viper::ai_bench;
 namespace ai = viper::ai;
 namespace sim = viper::sim;
 namespace flight = viper::flight;
@@ -40,70 +42,12 @@ namespace fight = viper::fight;
 namespace world = viper::world;
 namespace dm = viper::core::dm;
 
-constexpr double kDegPerRad = 57.29577951308232;
-constexpr double kKnots = 1852.0 / 3600.0;
 constexpr sim::Tick kDecide = sim::kBaseRateHz / 10;  // as often as an AI pilot decides
-
-struct Options {
-    std::filesystem::path data = VIPER_DATA_DIR;
-    std::string acmi;
-};
-
-// A world with the player's jet out of the way and room for others.
-struct Range {
-    sim::World world{20270101};
-    fight::FlightWorld flying;
-    std::unique_ptr<fight::AcmiLog> acmi;
-
-    explicit Range(const Options& o, double wind_kt = 0.0) : flying(world, o.data, nullptr) {
-        flight::Spawn player;
-        player.altitude = 9000.0;
-        player.tas = 230.0;
-        player.lat_deg = 37.5;
-        player.wind_from_deg = 270.0;
-        player.wind_kt = wind_kt;
-        flying.session.flight.populate(world, player);
-        (void)flying.fight.populate(world);
-    }
-
-    void log_to(const std::string& file) {
-        if (!file.empty()) {
-            acmi = std::make_unique<fight::AcmiLog>(file, world, flying);
-        }
-    }
-
-    void step() {
-        world.step();
-        if (acmi) {
-            acmi->sample(world, flying, flying.session.flight.view(world));
-        }
-    }
-};
-
-bool check(bool ok, const std::string& what) {
-    if (!ok) {
-        std::printf("  FAIL %s\n", what.c_str());
-    }
-    return ok;
-}
 
 // --- manoeuvres ----------------------------------------------------------------
 
 enum class Figure : std::uint8_t { Break, Slice, Loop, Reversals };
 constexpr std::array<const char*, 4> kFigureNames{"break turn", "slice", "loop", "reversals"};
-
-struct Frame {
-    sim::Vec3 up;
-    sim::Vec3 path;
-    sim::Vec3 right;  // level, square to the path
-};
-
-Frame frame_of(const world::Kinematics& k) {
-    const sim::geo::Geodetic at = sim::geo::to_geodetic(k.ecef);
-    const sim::Vec3 up = -sim::geo::ned_frame(at.latitude, at.longitude).down;
-    const sim::Vec3 path = sim::normalized(k.velocity);
-    return {up, path, sim::normalized(sim::cross(path, up))};
-}
 
 // What a figure asks for at `seconds`; `start` is the frame it began in.
 sim::Vec3 lift_of(Figure figure, double seconds, const Frame& now, const Frame& start) {
@@ -225,8 +169,6 @@ bool manoeuvres(const Options& o) {
 }
 
 // --- calm ------------------------------------------------------------------------
-
-constexpr double kFeet = 0.3048;
 
 bool calm(const Options& o, double wind_kt) {
     // What counts as steady: these seconds of the flight, away from the turn and the climb.
@@ -365,18 +307,26 @@ bool cost(const Options& o) {
 
 int main(int argc, char** argv) {
     Options o;
+    bool measure = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--data" && i + 1 < argc) {
             o.data = argv[++i];
         } else if (a == "--acmi" && i + 1 < argc) {
             o.acmi = argv[++i];
+        } else if (a == "--measure") {
+            measure = true;
         } else {
-            std::fprintf(stderr, "usage: viper_ai_bench [--data DIR] [--acmi PREFIX]\n");
+            std::fprintf(stderr,
+                         "usage: viper_ai_bench [--data DIR] [--acmi PREFIX] [--measure]\n");
             return 2;
         }
     }
-    bool ok = manoeuvres(o);
+    if (measure) {
+        return write_load_table(o) ? 0 : 1;
+    }
+    bool ok = load_table(o);
+    ok &= manoeuvres(o);
     ok &= calm(o, 0.0);
     ok &= calm(o, 30.0);
     ok &= cost(o);

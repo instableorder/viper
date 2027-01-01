@@ -1,0 +1,87 @@
+// What the parts of viper_ai_bench share (ai_bench.cpp).
+#pragma once
+
+#include <viper/fight/acmi_log.hpp>
+#include <viper/fight/flight_world.hpp>
+#include <viper/flight/flight.hpp>
+#include <viper/sim/geo.hpp>
+#include <viper/sim/ground.hpp>
+#include <viper/sim/world.hpp>
+#include <viper/world/components.hpp>
+
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+namespace viper::ai_bench {
+
+inline constexpr double kDegPerRad = 57.29577951308232;
+inline constexpr double kKnots = 1852.0 / 3600.0;  // m/s
+inline constexpr double kFeet = 0.3048;            // m
+
+struct Options {
+    std::filesystem::path data = VIPER_DATA_DIR;
+    std::string acmi;
+};
+
+// A world with the player's jet out of the way and room for others.
+struct Range {
+    sim::World world{20270101};
+    fight::FlightWorld flying;
+    std::unique_ptr<fight::AcmiLog> acmi;
+
+    explicit Range(const Options& o, double wind_kt = 0.0, const sim::Ground* ground = nullptr)
+        : flying(world, o.data, ground) {
+        flight::Spawn player;
+        player.altitude = 9000.0;
+        player.tas = 230.0;
+        player.lat_deg = 37.5;
+        player.wind_from_deg = 270.0;
+        player.wind_kt = wind_kt;
+        flying.session.flight.populate(world, player);
+        (void)flying.fight.populate(world);
+    }
+
+    void log_to(const std::string& file) {
+        if (!file.empty()) {
+            acmi = std::make_unique<fight::AcmiLog>(file, world, flying);
+        }
+    }
+
+    void step() {
+        world.step();
+        if (acmi) {
+            acmi->sample(world, flying, flying.session.flight.view(world));
+        }
+    }
+};
+
+inline bool check(bool ok, const std::string& what) {
+    if (!ok) {
+        std::printf("  FAIL %s\n", what.c_str());
+    }
+    return ok;
+}
+
+struct Frame {
+    sim::Vec3 up;
+    sim::Vec3 path;
+    sim::Vec3 right;  // level, square to the path
+};
+
+inline Frame frame_of(const world::Kinematics& k) {
+    const sim::geo::Geodetic at = sim::geo::to_geodetic(k.ecef);
+    const sim::Vec3 up = -sim::geo::ned_frame(at.latitude, at.longitude).down;
+    const sim::Vec3 path = sim::normalized(k.velocity);
+    return {up, path, sim::normalized(sim::cross(path, up))};
+}
+
+// The parts; each prints what it measured and returns whether its checks passed.
+
+// The table data/ai/f16_load.csv against the flight model.
+[[nodiscard]] bool load_table(const Options& o);
+// Measures it anew and writes it. False if the file cannot be written.
+[[nodiscard]] bool write_load_table(const Options& o);
+
+}  // namespace viper::ai_bench
