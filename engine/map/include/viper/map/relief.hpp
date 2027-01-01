@@ -1,4 +1,4 @@
-// The ground of a baked theatre as shaded relief, in tiles.
+// The ground of a baked theatre in tiles: its relief, alone or over photographs.
 #pragma once
 
 #include <viper/map/projection.hpp>
@@ -18,28 +18,30 @@
 
 namespace viper::map {
 
+enum class Look : std::uint8_t {
+    Night,   // relief alone, in the colours of the night
+    Photos,  // aerial photographs, shaded by the relief, with water and forests made clear
+};
+
 struct Picture {
     Tile tile;
     std::vector<std::uint8_t> rgba;  // Tile::kPixels squared, rows from the north
 };
 
-[[nodiscard]] Box box_of(const terrain::Theatre& theatre) noexcept;
-
-// Transparent outside of the theatre's box.
-[[nodiscard]] Picture paint(const terrain::Theatre& theatre, const Tile& tile);
-
-// Paints tiles on a thread of its own.
+// Paints tiles on a thread of its own. They are transparent outside of the theatre's box.
 class Relief {
 public:
-    // Null, with a message, if the directory is not a theatre.
+    // Null, with a message, if the directory is not a theatre. One without photographs has the look
+    // of the night.
     [[nodiscard]] static std::unique_ptr<Relief> open(const std::filesystem::path& theatre,
-                                                      std::string& error);
+                                                      Look look, std::string& error);
     Relief(const Relief&) = delete;
     Relief& operator=(const Relief&) = delete;
     Relief(Relief&&) = delete;
     Relief& operator=(Relief&&) = delete;
     ~Relief();
 
+    [[nodiscard]] Look look() const noexcept { return look_; }
     [[nodiscard]] const Box& box() const noexcept { return box_; }
     [[nodiscard]] const std::vector<terrain::RunwayInfo>& runways() const noexcept {
         return runways_;
@@ -54,10 +56,11 @@ public:
     void wait();
 
 private:
-    explicit Relief(std::unique_ptr<terrain::Theatre> theatre);
+    Relief(std::unique_ptr<terrain::Theatre> theatre, Look look);
     void run();
 
     std::unique_ptr<terrain::Theatre> theatre_;  // the thread's alone, once it runs
+    Look look_;
     Box box_;
     std::vector<terrain::RunwayInfo> runways_;
 

@@ -1,4 +1,7 @@
+#include "photos.hpp"
+
 #include <viper/map/relief.hpp>
+#include <viper/terrain/material.hpp>
 
 #include <algorithm>
 #include <array>
@@ -23,7 +26,6 @@ constexpr double kLowest = 350.0, kHighest = 3050.0;  // metres: darkest and lig
 // Steeper than the ground is, or the hills would hardly show.
 constexpr double kRidgesSteeper = 2.4, kRangesSteeper = 5.0;
 
-using Colour = std::array<double, 3>;
 struct Shade {
     double tone;
     Colour colour;
@@ -82,23 +84,89 @@ double extra_light(const double* post, std::size_t reach, double steeper, double
     return extra_light((post[across] - post[-across]) * slope, (post[down] - post[-down]) * slope);
 }
 
-double tone_of(double height, double ridges, double ranges) {
+// The light on a pixel: of single ridges and of whole ranges.
+double relief_light(double ridges, double ranges) {
+    return 0.45 * ridges + 0.55 * ranges;
+}
+
+Colour night_colour(double height, double light) {
     const double up = std::clamp((height - kLowest) / (kHighest - kLowest), 0.0, 1.0);
-    const double light = 0.45 * ridges + 0.55 * ranges;
-    return 0.09 + 0.27 * std::pow(up, 1.2) + (light > 0.0 ? 1.25 : 0.40) * light;
+    return colour_of(0.09 + 0.27 * std::pow(up, 1.2) + (light > 0.0 ? 1.25 : 0.40) * light);
+}
+
+// How much of the ground around a pixel is water, and how much forest or fields, 0 to 1.
+struct Cover {
+    double water = 0.0;
+    double green = 0.0;
+};
+
+double smoothstep(double low, double high, double v) {
+    const double t = std::clamp((v - low) / (high - low), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+Colour mix(const Colour& a, const Colour& b, double part) {
+    return {std::lerp(a[0], b[0], part), std::lerp(a[1], b[1], part), std::lerp(a[2], b[2], part)};
+}
+
+Colour photo_colour(Colour photo, const Cover& cover, double light) {
+    // Dry lakes look bluish in the photographs; blue is for water only.
+    photo[1] = std::min(photo[1], photo[0] * 0.97);
+    photo[2] = std::min(photo[2], photo[0] * 0.90);
+    // A little richer and darker, so that a route on it stays the brightest.
+    const double grey = (photo[0] + photo[1] + photo[2]) / 3.0;
+    for (double& c : photo) {
+        const double rich = (grey + (c - grey) * 1.18) / 255.0;
+        c = 255.0 * std::pow(std::clamp((rich - 0.08) / 0.92, 0.0, 1.0), 1.18);
+    }
+    const Colour green{photo[0] * 0.62, photo[1] * 0.92, photo[2] * 0.62};
+    photo = mix(photo, green, 0.75 * smoothstep(0.1, 0.7, cover.green));
+    for (double& c : photo) {
+        c *= 0.90 + (light > 0.0 ? 0.40 : 0.62) * light;
+    }
+    constexpr Colour kWater{22.0, 66.0, 104.0};
+    return mix(photo, kWater, smoothstep(0.3, 0.7, cover.water));
+}
+
+terrain::Material material_at(const terrain::Theatre& theatre, int level, double lat, double lon) {
+    for (int z = level; z >= 0; --z) {
+        const double x = (lon + 180.0) / terrain::span_deg(z);
+        const double y = (90.0 - lat) / terrain::span_deg(z);
+        const terrain::TileKey key{static_cast<std::uint32_t>(z), static_cast<std::uint32_t>(x),
+                                   static_cast<std::uint32_t>(y)};
+        const terrain::HeightTile* const tile =
+            theatre.has_height_tile(key) ? theatre.height_tile(key) : nullptr;
+        if (tile != nullptr) {
+            return tile->material_at(static_cast<int>((y - std::floor(y)) * terrain::kCells),
+                                     static_cast<int>((x - std::floor(x)) * terrain::kCells));
+        }
+    }
+    return terrain::Material::Unknown;
+}
+
+Cover cover_around(const std::vector<terrain::Material>& materials, std::size_t at) {
+    using terrain::Material;
+    Cover cover;
+    for (const std::size_t row : {at - kGrid, at, at + kGrid}) {
+        for (const std::size_t i : {row - 1, row, row + 1}) {
+            const Material m = materials[i];
+            cover.water += m == Material::Water ? 1.0 / 9.0 : 0.0;
+            cover.green += m == Material::Trees || m == Material::Crop ? 1.0 / 9.0 : 0.0;
+        }
+    }
+    return cover;
 }
 
 bool contains(const std::vector<Picture>& pictures, const Tile& tile) {
     return std::ranges::find(pictures, tile, &Picture::tile) != pictures.end();
 }
 
-}  // namespace
-
 Box box_of(const terrain::Theatre& theatre) noexcept {
     return {theatre.south(), theatre.north(), theatre.west(), theatre.east()};
 }
 
-Picture paint(const terrain::Theatre& theatre, const Tile& tile) {
+// `photos`: null for the look of the night.
+Picture paint(const terrain::Theatre& theatre, Photos* photos, const Tile& tile) {
     const double step = tile_span(tile.z) / Tile::kPixels;
     // Counted from the edge of the map, so that neighbours get the same posts.
     const auto along = [step](std::int64_t t, std::size_t i) {
@@ -114,7 +182,17 @@ Picture paint(const terrain::Theatre& theatre, const Tile& tile) {
         lons[i] = p.lon_deg;
     }
     std::vector<double> heights(kGrid * kGrid);
-    terrain::BaseSurface{theatre}.grid(lats, lons, height_level(theatre, step), heights);
+    const int level = height_level(theatre, step);
+    terrain::BaseSurface{theatre}.grid(lats, lons, level, heights);
+    std::vector<terrain::Material> materials;
+    if (photos != nullptr) {
+        materials.reserve(kGrid * kGrid);
+        for (const double lat : lats) {
+            for (const double lon : lons) {
+                materials.push_back(material_at(theatre, level, lat, lon));
+            }
+        }
+    }
 
     const Box box = box_of(theatre);
     Picture picture{tile, std::vector<std::uint8_t>(kSide * kSide * 4)};
@@ -124,15 +202,19 @@ Picture paint(const terrain::Theatre& theatre, const Tile& tile) {
         const bool row_inside = lat >= box.south && lat <= box.north;
         for (std::size_t col = 0; col < kSide; ++col) {
             const double lon = lons[col + kReach];
-            const double* const post = &heights[(row + kReach) * kGrid + col + kReach];
+            const std::size_t at = (row + kReach) * kGrid + col + kReach;
+            const double* const post = &heights[at];
             const double ridges = extra_light(post, 1, kRidgesSteeper, metres);
             const double ranges = extra_light(post, kReach, kRangesSteeper, metres);
             const bool inside = row_inside && lon >= box.west && lon <= box.east;
             if (!inside || !std::isfinite(*post + ridges)) {
                 continue;
             }
-            const Colour colour =
-                colour_of(tone_of(*post, ridges, std::isfinite(ranges) ? ranges : ridges));
+            const double light = relief_light(ridges, std::isfinite(ranges) ? ranges : ridges);
+            const std::optional<Colour> photo =
+                photos != nullptr ? photos->at(lat, lon, step) : std::nullopt;
+            const Colour colour = photo ? photo_colour(*photo, cover_around(materials, at), light)
+                                        : night_colour(*post, light);
             std::uint8_t* const pixel = &picture.rgba[(row * kSide + col) * 4];
             for (std::size_t c = 0; c < colour.size(); ++c) {
                 pixel[c] = static_cast<std::uint8_t>(std::lround(colour[c]));
@@ -143,17 +225,26 @@ Picture paint(const terrain::Theatre& theatre, const Tile& tile) {
     return picture;
 }
 
-std::unique_ptr<Relief> Relief::open(const std::filesystem::path& theatre, std::string& error) {
+}  // namespace
+
+std::unique_ptr<Relief> Relief::open(const std::filesystem::path& theatre, Look look,
+                                     std::string& error) {
     auto opened = std::make_unique<terrain::Theatre>();
     if (!opened->open(theatre, error)) {
         return nullptr;
     }
     opened->set_cache_capacity(kHeightTiles);
-    return std::unique_ptr<Relief>(new Relief{std::move(opened)});
+    if (opened->image_rects().empty()) {
+        look = Look::Night;
+    }
+    return std::unique_ptr<Relief>(new Relief{std::move(opened), look});
 }
 
-Relief::Relief(std::unique_ptr<terrain::Theatre> theatre)
-    : theatre_(std::move(theatre)), box_(box_of(*theatre_)), runways_(theatre_->runways()) {
+Relief::Relief(std::unique_ptr<terrain::Theatre> theatre, Look look)
+    : theatre_(std::move(theatre)),
+      look_(look),
+      box_(box_of(*theatre_)),
+      runways_(theatre_->runways()) {
     thread_ = std::thread{[this] { run(); }};
 }
 
@@ -192,6 +283,8 @@ void Relief::wait() {
 }
 
 void Relief::run() {
+    Photos photos{*theatre_};
+    Photos* const used = look_ == Look::Photos ? &photos : nullptr;
     std::unique_lock lock{mutex_};
     while (true) {
         changed_.wait(lock, [this] { return stop_ || !wanted_.empty(); });
@@ -201,7 +294,7 @@ void Relief::run() {
         painting_ = wanted_.back();
         wanted_.pop_back();
         lock.unlock();
-        Picture picture = paint(*theatre_, *painting_);
+        Picture picture = paint(*theatre_, used, *painting_);
         lock.lock();
         ready_.push_back(std::move(picture));
         painting_.reset();
