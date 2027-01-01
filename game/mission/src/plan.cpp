@@ -1,4 +1,5 @@
 #include <viper/mission/plan.hpp>
+#include <viper/mission/timetable.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +51,28 @@ bool PlanEditor::insert(const Place& at) {
     s.lon_deg = rounded(at.lon_deg);
     s.altitude_ft = now_.selected == 0 ? kClimbTo : steerpoint().altitude_ft;
     return insert_at(now_.selected + 1, std::move(s));
+}
+
+bool PlanEditor::insert_between(std::size_t i, const Place& at) {
+    if (i + 1 >= now_.plan.route.size()) {
+        return false;
+    }
+    const Steerpoint& from = now_.plan.route[i];
+    const Steerpoint& to = now_.plan.route[i + 1];
+    Steerpoint s;
+    s.lat_deg = rounded(at.lat_deg);
+    s.lon_deg = rounded(at.lon_deg);
+    const double before = way_between(from, s).distance_nm;
+    const double after = way_between(s, to).distance_nm;
+    const double share = before + after > 0.0 ? before / (before + after) : 0.0;
+    constexpr double kStep = 100.0;  // feet
+    s.altitude_ft = std::round(std::lerp(from.altitude_ft, to.altitude_ft, share) / kStep) * kStep;
+    s.speed_kt = to.speed_kt;
+    if (!insert_at(i + 1, std::move(s))) {
+        return false;
+    }
+    moving_ = i + 1;
+    return true;
 }
 
 bool PlanEditor::insert_landing() {
