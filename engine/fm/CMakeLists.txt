@@ -11,6 +11,7 @@ add_library(viper_fm STATIC
   src/f16_place.cpp
   src/f16_state.cpp
   src/f16_flcs.cpp
+  src/level_speed.cpp
   src/table.cpp)
 add_library(viper::fm ALIAS viper_fm)
 target_include_directories(viper_fm PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")

@@ -34,6 +34,10 @@
 //     --fight               with --world flight: with an AI bandit ahead
 //     --bandit RANGE,ALTITUDE[,BEHAVIOUR]  with --fight: its place and behaviour, as viper
 //                           --bandit
+//     --check-route FILE    print the legs of a route (viper/mission/route.hpp) and whether the
+//                           jet can fly them, and quit. --date is the take-off, --loadout the
+//                           stores; without wind. Exit code 1 if it cannot, or if the file has
+//                           errors
 //     --acmi FILE           with --world flight: write the flight as a Tacview ACMI file
 //     --sound-out FILE      with --world flight: render the cockpit sound to a WAV file
 //                           (48 kHz stereo, offline, no audio device)
@@ -56,6 +60,7 @@
 #include <viper/fight/fight.hpp>
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/flight/route_check.hpp>
 #include <viper/fm/f16.hpp>
 #include <viper/platform/platform.hpp>
 #include <viper/session/session.hpp>
@@ -71,12 +76,14 @@
 #include <viper/world/components.hpp>
 
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -117,6 +124,7 @@ struct Options {
     std::vector<std::pair<viper::fm::Store, std::string>> store_weapons;
     bool fight = false;
     fight::Setup bandit;
+    std::string check_route;
     std::string acmi;
     std::string sound_out;
     std::string sound_tuning;
@@ -226,6 +234,9 @@ std::optional<Options> parse_args(int argc, char** argv) {
             const std::optional<fight::Setup> bandit = fight::parse_bandit(value());
             ok = bandit.has_value();
             o.bandit = bandit.value_or(o.bandit);
+        } else if (a == "--check-route") {
+            o.check_route = value();
+            ok = !o.check_route.empty();
         } else if (a == "--acmi") {
             o.acmi = value();
         } else if (a == "--console-script") {
@@ -374,6 +385,54 @@ int run_sound_demo(const Options& o) {
         cap.tick(viper::sound::demo_profile(static_cast<double>(k) * sim::kTickSeconds));
     }
     return cap.write() ? 0 : 1;
+}
+
+int run_check_route(const Options& o) {
+    namespace mission = viper::mission;
+    std::ifstream file{o.check_route, std::ios::binary};
+    if (!file) {
+        VIPER_LOG_ERROR("headless", "cannot open {}", o.check_route);
+        return 1;
+    }
+    const std::string text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    mission::Route route;
+    std::vector<mission::RouteError> errors;
+    if (!mission::parse_route(text, route, errors)) {
+        for (const mission::RouteError& e : errors) {
+            VIPER_LOG_ERROR("headless", "{}:{}: {}", o.check_route, e.line, e.message);
+        }
+        return 1;
+    }
+    const flight::Spawn spawn = start_of(o, nullptr).spawn;
+    flight::RouteCheck check;
+    try {
+        check = flight::check_route(
+            route, spawn, viper::fm::F16Data::load(std::filesystem::path{o.data_dir} / "fm"));
+    } catch (const std::exception& e) {
+        VIPER_LOG_ERROR("headless", "cannot read the flight model: {}", e.what());
+        return 1;
+    }
+    const double begin_s = flight::seconds_of_day(spawn);
+    std::printf(" #  %-10s  ALT FT    KT   HDG     NM  TOS\n", "STPT");
+    for (std::size_t i = 0; i < route.size(); ++i) {
+        const mission::Steerpoint& s = route[i];
+        std::string leg(18, ' ');
+        double arrival = begin_s;
+        if (i > 0) {
+            const mission::Leg& l = check.table.legs[i - 1];
+            leg = std::format("{:4.0f}   {:03.0f}  {:5.1f}", l.speed_kt,
+                              std::fmod(std::round(l.way.course_deg), 360.0), l.way.distance_nm);
+            arrival += l.arrival_s;
+        }
+        std::printf("%2zu  %-10s  %6.0f  %s  %s\n", i + 1, s.name.c_str(), s.altitude_ft,
+                    leg.c_str(), mission::clock_text(arrival).c_str());
+    }
+    bool good = true;
+    for (const flight::Remark& r : check.remarks) {
+        std::printf("%s%s\n", r.warning ? "WARNING: " : "", r.text.c_str());
+        good = good && !r.warning;
+    }
+    return good ? 0 : 1;
 }
 
 // Launch, burnout, impact, burst and destruction as the presentation sees them.
@@ -537,6 +596,9 @@ int main(int argc, char** argv) {
     so.args.assign(argv, argv + argc);
     const platform::Session session{so};
 
+    if (!o.check_route.empty()) {
+        return run_check_route(o);
+    }
     if (!o.flight && o.replay.empty() &&
         (o.altitude != 0.0 || o.tas != 0.0 || !o.loadout.empty() || !o.store_weapons.empty() ||
          o.fight)) {

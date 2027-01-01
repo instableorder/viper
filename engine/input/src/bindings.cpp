@@ -1,3 +1,4 @@
+#include <viper/core/words.hpp>
 #include <viper/input/bindings.hpp>
 #include <viper/input/device.hpp>
 
@@ -10,65 +11,6 @@
 namespace viper::input {
 
 namespace {
-
-// --- tokenizer ------------------------------------------------------------------
-
-struct Token {
-    std::string key;    // "" for a plain word
-    std::string value;  // the word, or the value of key=value
-};
-
-// Split a line into words; `key=value` and `key="quoted value"` become one token.
-bool tokenize(std::string_view line, std::vector<Token>& out, std::string& error) {
-    out.clear();
-    std::size_t i = 0;
-    const auto space = [](char c) { return c == ' ' || c == '\t'; };
-    while (i < line.size()) {
-        while (i < line.size() && space(line[i])) {
-            ++i;
-        }
-        if (i >= line.size() || line[i] == '#') {
-            break;
-        }
-        Token t;
-        std::string word;
-        bool in_value = false;
-        while (i < line.size() && !space(line[i])) {
-            const char c = line[i];
-            if (c == '=' && !in_value) {
-                t.key = word;
-                word.clear();
-                in_value = true;
-                ++i;
-                continue;
-            }
-            if (c == '"') {
-                const std::size_t end = line.find('"', i + 1);
-                if (end == std::string_view::npos) {
-                    error = "unterminated quote";
-                    return false;
-                }
-                word += line.substr(i + 1, end - i - 1);
-                i = end + 1;
-                continue;
-            }
-            word += c;
-            ++i;
-        }
-        t.value = std::move(word);
-        out.push_back(std::move(t));
-    }
-    return true;
-}
-
-std::optional<double> to_double(std::string_view s) {
-    double v = 0.0;
-    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-    if (ec != std::errc{} || ptr != s.data() + s.size() || !std::isfinite(v)) {
-        return std::nullopt;
-    }
-    return v;
-}
 
 template <typename T>
 std::optional<T> to_int(std::string_view s) {
@@ -120,8 +62,8 @@ bool parse_map(std::string_view s, std::vector<std::pair<double, double>>& out) 
         if (colon == std::string_view::npos) {
             return false;
         }
-        const auto x = to_double(pair.substr(0, colon));
-        const auto y = to_double(pair.substr(colon + 1));
+        const auto x = core::to_number(pair.substr(0, colon));
+        const auto y = core::to_number(pair.substr(colon + 1));
         if (!x || !y || *x < 0.0 || *x > 1.0 || *y < 0.0 || *y > 1.0) {
             return false;
         }
@@ -132,22 +74,6 @@ bool parse_map(std::string_view s, std::vector<std::pair<double, double>>& out) 
         s = comma == std::string_view::npos ? std::string_view{} : s.substr(comma + 1);
     }
     return out.size() >= 2;
-}
-
-// Quote a value if it needs it (spaces, '#', '=', or empty).
-std::string quoted(std::string_view v) {
-    const bool needs = v.empty() || v.find_first_of(" \t#=\"") != std::string_view::npos;
-    if (!needs) {
-        return std::string{v};
-    }
-    std::string out = "\"";
-    for (const char c : v) {
-        if (c != '"') {  // quotes cannot be escaped; drop them
-            out += c;
-        }
-    }
-    out += '"';
-    return out;
 }
 
 bool valid_alias(std::string_view a) {
@@ -224,7 +150,7 @@ std::string Bindings::add_device(DeviceRef ref) {
 bool parse_bindings(std::string_view text, Bindings& out, std::vector<ParseError>& errors) {
     out = {};
     const std::size_t errors_before = errors.size();
-    std::vector<Token> tokens;
+    std::vector<core::Word> tokens;
     int line_no = 0;
     while (!text.empty()) {
         ++line_no;
@@ -236,7 +162,7 @@ bool parse_bindings(std::string_view text, Bindings& out, std::vector<ParseError
         }
         std::string error;
         const auto fail = [&](std::string msg) { errors.push_back({line_no, std::move(msg)}); };
-        if (!tokenize(line, tokens, error)) {
+        if (!core::split_words(line, tokens, error)) {
             fail(error);
             continue;
         }
@@ -259,7 +185,7 @@ bool parse_bindings(std::string_view text, Bindings& out, std::vector<ParseError
             }
             bool ok = true;
             for (std::size_t i = 2; i < tokens.size() && ok; ++i) {
-                const Token& t = tokens[i];
+                const core::Word& t = tokens[i];
                 if (t.key == "vid" || t.key == "pid") {
                     const auto v = to_int<std::uint16_t>(t.value);
                     ok = v.has_value();
@@ -298,7 +224,7 @@ bool parse_bindings(std::string_view text, Bindings& out, std::vector<ParseError
             bool have_axis = false;
             bool ok = true;
             for (std::size_t i = 3; i < tokens.size() && ok; ++i) {
-                const Token& t = tokens[i];
+                const core::Word& t = tokens[i];
                 if (t.key == "axis") {
                     const auto v = to_int<int>(t.value);
                     ok = v.has_value() && *v >= 0;
@@ -307,7 +233,7 @@ bool parse_bindings(std::string_view text, Bindings& out, std::vector<ParseError
                 } else if (t.key.empty() && t.value == "invert") {
                     b.shape.invert = true;
                 } else if (t.key == "deadzone" || t.key == "saturation" || t.key == "curve") {
-                    const auto v = to_double(t.value);
+                    const auto v = core::to_number(t.value);
                     ok = v.has_value() && *v >= 0.0 && *v <= 1.0;
                     if (ok) {
                         (t.key == "deadzone"     ? b.shape.deadzone
@@ -344,13 +270,13 @@ bool parse_bindings(std::string_view text, Bindings& out, std::vector<ParseError
                 continue;
             }
             for (std::size_t i = 3; i < tokens.size() && ok; ++i) {
-                const Token& t = tokens[i];
+                const core::Word& t = tokens[i];
                 if (t.key == "minus") {
                     b.minus = t.value;
                 } else if (t.key == "plus") {
                     b.plus = t.value;
                 } else if (t.key == "rate" || t.key == "return") {
-                    const auto v = to_double(t.value);
+                    const auto v = core::to_number(t.value);
                     ok = v.has_value() && *v >= 0.0 && *v <= 100.0;
                     (t.key == "rate" ? b.rate : b.return_rate) = v.value_or(0.0);
                 } else if (t.key.empty() && t.value == "hold") {
@@ -377,7 +303,7 @@ bool parse_bindings(std::string_view text, Bindings& out, std::vector<ParseError
             ButtonBinding b;
             b.action = name;
             b.source.device = tokens[2].value;
-            const Token& t = tokens[3];
+            const core::Word& t = tokens[3];
             bool ok = true;
             if (t.key == "button") {
                 const auto v = to_int<int>(t.value);
@@ -444,12 +370,12 @@ std::string format_bindings(const Bindings& b) {
     for (const DeviceRef& d : b.devices) {
         s += std::format("device {} vid=0x{:04x} pid=0x{:04x}", d.alias, d.vendor, d.product);
         if (!d.serial.empty()) {
-            s += std::format(" serial={}", quoted(d.serial));
+            s += std::format(" serial={}", core::quoted(d.serial));
         } else {
             s += std::format(" instance={}", d.instance);
         }
         if (!d.name.empty()) {
-            s += std::format(" name={}", quoted(d.name));
+            s += std::format(" name={}", core::quoted(d.name));
         }
         s += '\n';
     }
@@ -482,10 +408,10 @@ std::string format_bindings(const Bindings& b) {
     for (const KeyAxisBinding& k : b.key_axes) {
         s += std::format("keyaxis {} keyboard", k.control);
         if (!k.minus.empty()) {
-            s += std::format(" minus={}", quoted(k.minus));
+            s += std::format(" minus={}", core::quoted(k.minus));
         }
         if (!k.plus.empty()) {
-            s += std::format(" plus={}", quoted(k.plus));
+            s += std::format(" plus={}", core::quoted(k.plus));
         }
         s += std::format(" rate={}", k.rate);
         if (k.hold) {
@@ -505,7 +431,7 @@ std::string format_bindings(const Bindings& b) {
             case SourceKind::Hat:
                 s += std::format("hat={}:{}", bb.source.index, hat_dir_name(bb.source.hat_dir));
                 break;
-            case SourceKind::Key: s += std::format("key={}", quoted(bb.source.key)); break;
+            case SourceKind::Key: s += std::format("key={}", core::quoted(bb.source.key)); break;
         }
         s += '\n';
     }

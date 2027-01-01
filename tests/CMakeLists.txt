@@ -26,6 +26,8 @@ add_executable(viper_unit_tests
   unit/test_guidance.cpp
   unit/test_guidance_scenarios.cpp
   unit/test_reason.cpp
+  unit/test_route.cpp
+  unit/test_route_check.cpp
   unit/test_seekers.cpp
   unit/test_support.cpp
   unit/test_fuze.cpp
@@ -48,7 +50,7 @@ add_executable(viper_unit_tests
   unit/test_world.cpp
   "${PROJECT_SOURCE_DIR}/apps/viper/flights.cpp")
 target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
-target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::asset viper::input
+target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::mission viper::asset viper::input
   viper::session viper::sensors viper::weapons viper::targets viper::flight viper::avionics viper::fight viper::hud viper::displays viper::testbed viper::platform viper::audio viper::sound viper::bench)
 target_compile_definitions(viper_unit_tests PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
   VIPER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -412,6 +414,16 @@ add_test(NAME headless_fight_load
 set_tests_properties(headless_fight_load PROPERTIES
   FIXTURES_REQUIRED fight_recording
   PASS_REGULAR_EXPRESSION "flight world: [^\n]*tick 1200(.|\n)*done: tick 1600")
+
+# The example route can be flown; with an earlier time over the target it cannot.
+add_test(NAME headless_check_route
+  COMMAND viper_headless --check-route ${PROJECT_SOURCE_DIR}/data/routes/ranges.route
+          --loadout -,kestrel,-,-,-,-,-,kestrel,-)
+add_test(NAME headless_check_route_too_fast
+  COMMAND viper_headless --check-route ${PROJECT_SOURCE_DIR}/tests/headless/too_fast.route
+          --loadout -,kestrel,-,-,-,-,-,kestrel,-)
+set_tests_properties(headless_check_route_too_fast PROPERTIES
+  PASS_REGULAR_EXPRESSION "WARNING: 2 to 9: [0-9]+ knots is too fast")
 
 # weapons.reload through the headless console: both apps call
 # session::weapons_reload (unit-tested in test_session.cpp); this exercises the
