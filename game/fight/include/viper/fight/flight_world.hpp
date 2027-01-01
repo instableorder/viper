@@ -6,6 +6,7 @@
 // and Session::load_snapshot() loads it into the one that runs.
 #pragma once
 
+#include <viper/ai/pilot.hpp>
 #include <viper/fight/fight.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/session/session.hpp>
@@ -29,6 +30,7 @@ struct FlightWorld {
 
     session::Session session;
     Fight fight;  // after the session has the ground: the radar keeps its address
+    ai::Pilots pilots;
 };
 
 struct Start {

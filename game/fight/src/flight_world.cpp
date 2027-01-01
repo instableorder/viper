@@ -5,7 +5,9 @@ namespace viper::fight {
 
 FlightWorld::FlightWorld(sim::World& world, const std::filesystem::path& data,
                          const sim::Ground* ground, std::span<const flight::StoreWeapon> replace)
-    : session(world, data, ground, replace), fight(world, session.flight, data) {}
+    : session(world, data, ground, replace),
+      fight(world, session.flight, data),
+      pilots(world, session.flight, data) {}
 
 std::vector<std::uint8_t> start_state(const Start& start, const std::filesystem::path& data,
                                       const sim::Ground* ground,

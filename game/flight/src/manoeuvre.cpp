@@ -19,6 +19,11 @@ constexpr double kUprightLift = 0.5;
 // Farther than this from the wanted direction, rad, the jet rolls and hardly pulls.
 constexpr double kRollFirst = 1.2;
 constexpr double kRollFirstLoad = 1.5;  // g
+// So much of a command goes through the trim inputs, as an autopilot's does, and only the rest
+// through the stick. The FLCS filters the stick's force before its breakout: a hand that makes
+// small corrections across it is always late, and the jet rocks.
+constexpr double kTrimmedLoad = 0.5;   // g
+constexpr double kTrimmedRoll = 10.0;  // deg/s
 // Roll damping acts when less than this is asked for, deg/s.
 constexpr double kFineRoll = 60.0;
 
@@ -70,6 +75,8 @@ HandsData HandsData::load(const std::filesystem::path& csv, const fm::F16FlcsDat
     d.roll_gain = fm::constant(c, "stick_roll_gain");
     d.roll_rate = fm::constant(c, "stick_roll_rate");
     d.roll_damping = fm::constant(c, "stick_roll_damping");
+    d.calm_roll_gain = fm::constant(c, "stick_calm_roll_gain");
+    d.calm_roll_rate = fm::constant(c, "stick_calm_roll_rate");
     d.load_gain = fm::constant(c, "stick_load_gain");
     d.load_integral = fm::constant(c, "stick_load_integral");
     d.load_held_most = fm::constant(c, "stick_load_held_most");
@@ -99,8 +106,9 @@ Stick follow(Manoeuvre& m, const HandsData& hands, const fm::BodyState& jet,
     const sim::Vec3 top = sim::rotate(jet.attitude, {0.0, 0.0, -1.0});
     const double off =
         core::dm::atan2(sim::dot(lift.direction, right), sim::dot(lift.direction, top));
-    const double roll =
-        std::clamp(off * kDegPerRad * hands.roll_gain, -hands.roll_rate, hands.roll_rate);
+    const double gain = m.upright ? hands.calm_roll_gain : hands.roll_gain;
+    const double rate = m.upright ? hands.calm_roll_rate : hands.roll_rate;
+    const double roll = std::clamp(off * kDegPerRad * gain, -rate, rate);
     const double damping =
         std::abs(roll) < kFineRoll ? hands.roll_damping * (air.rates_dps.x - roll) : 0.0;
 
@@ -115,13 +123,18 @@ Stick follow(Manoeuvre& m, const HandsData& hands, const fm::BodyState& jet,
     }
 
     // The FLCS commands the load factor beyond 1 g.
-    const double pull =
-        force_for(hands.pitch_gradient, load - 1.0 + error * hands.load_gain + m.held_load);
-    const double turn = force_for(hands.roll_gradient, roll - damping) * fm::F16Flcs::kNPerLb;
+    const double pull = load - 1.0 + error * hands.load_gain + m.held_load;
+    const double turn = roll - damping;
     Stick stick;
+    stick.pitch_trim = std::clamp(pull, -kTrimmedLoad, kTrimmedLoad);
+    stick.roll_trim = std::clamp(turn, -kTrimmedRoll, kTrimmedRoll);
+    const double pull_force = force_for(hands.pitch_gradient, pull - stick.pitch_trim);
+    const double turn_force =
+        force_for(hands.roll_gradient, turn - stick.roll_trim) * fm::F16Flcs::kNPerLb;
     stick.pitch = std::clamp(
-        pull / (pull > 0.0 ? fm::F16Flcs::kPitchForceAft : fm::F16Flcs::kPitchForceFwd), -1.0, 1.0);
-    stick.roll = std::clamp(turn / fm::F16Flcs::kRollForce, -1.0, 1.0);
+        pull_force / (pull_force > 0.0 ? fm::F16Flcs::kPitchForceAft : fm::F16Flcs::kPitchForceFwd),
+        -1.0, 1.0);
+    stick.roll = std::clamp(turn_force / fm::F16Flcs::kRollForce, -1.0, 1.0);
     return stick;
 }
 

@@ -56,6 +56,8 @@ struct HandsData {
     double roll_gain = 0.0;       // deg/s of roll for each degree the lift is off
     double roll_rate = 0.0;       // deg/s, the most
     double roll_damping = 0.0;    // of the roll rate's error, near the wanted direction
+    double calm_roll_gain = 0.0;  // the same when upright
+    double calm_roll_rate = 0.0;
     double load_gain = 0.0;       // g more to ask the jet for, for each g of error
     double load_integral = 0.0;   // the same for each second of it
     double load_held_most = 0.0;  // g that the integral adds at most
@@ -70,6 +72,8 @@ struct HandsData {
 struct Stick {
     double pitch = 0.0;  // force, as fm::Controls
     double roll = 0.0;
+    double pitch_trim = 0.0;  // g
+    double roll_trim = 0.0;   // deg/s
 };
 
 // The stick for this tick. Changes only m.held_load.

@@ -41,9 +41,10 @@ inline constexpr sim::ComponentId kDrone = 40;
 inline constexpr sim::ComponentId kSite = 44;
 // avionics 48-51 (the radar; the track table is the engine's, id 1)
 inline constexpr sim::ComponentId kRadarState = 48;
-// ai 52-55 (the L1 bandit, flight/bandit.hpp)
+// ai 52-55 (the L1 bandit, flight/bandit.hpp; the pilots, ai/pilot.hpp)
 inline constexpr sim::ComponentId kBandit = 52;
 inline constexpr sim::ComponentId kBanditAi = 53;
+inline constexpr sim::ComponentId kPilot = 54;
 }  // namespace component
 
 // Game command types are kFirstGameCommand plus an offset. Flight owns

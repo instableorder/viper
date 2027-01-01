@@ -3,6 +3,7 @@ add_executable(viper_unit_tests
   unit/test_main.cpp
   unit/test_acmi.cpp
   unit/test_acceptance.cpp
+  unit/test_ai.cpp
   unit/test_asset.cpp
   unit/test_audio.cpp
   unit/test_bench.cpp
@@ -349,7 +350,7 @@ add_test(NAME headless_flight_terrain_acmi
 
 # AI pilots fly the F-16 without a window: numbers, checks and a Tacview file.
 add_executable(viper_ai_bench ai/ai_bench.cpp)
-target_link_libraries(viper_ai_bench PRIVATE viper::fight viper::flight viper::sim)
+target_link_libraries(viper_ai_bench PRIVATE viper::fight viper::ai viper::flight viper::sim)
 target_compile_definitions(viper_ai_bench PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 viper_target(viper_ai_bench)
 add_test(NAME ai_bench COMMAND viper_ai_bench)
