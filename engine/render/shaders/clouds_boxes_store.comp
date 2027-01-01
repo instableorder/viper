@@ -94,9 +94,9 @@ Shape flat_banks(vec3 at) {
     Low here = low_at(place);
     float up = at.z - here.base;
     float deep = clamp(here.deep, 250.0, 1000.0);
-    float off = max(up - deep - BANKS_OVER_M, -200.0 - up);
-    if (off > 0.0) {
-        return Shape(-off - 40.0, 0.2);
+    float off = max(up - deep - BANKS_OVER_M, -BANKS_UNDER_M - up);
+    if (off > 150.0) {
+        return Shape(-off, WEATHER_CALM_SHEET);
     }
     float scale = VIPER_STIRRED_DEEP_M / deep;
     // The square repeats. Bent another way at every place, no two of them look alike.
@@ -124,6 +124,9 @@ Shape flat_banks(vec3 at) {
     }
     torn *= smoothstep(-120.0, -80.0, inside);
     // Farther off it is only a guess how far it is, and a ray must not step over a bank.
+    // Banks that are all but closed would reach far down. They end in a plane that is not quite level: were it a cut, it would jump from
+    // layer to layer of the box, in straight lines across the sky.
+    inside = min(inside, up + BANKS_UNDER_M);
     inside = inside < 0.0 ? -230.0 * (1.0 - exp(inside / 230.0)) : inside;
     return Shape(min(inside, 400.0), mix(WEATHER_CALM_SHEET, 0.24, torn));
 }

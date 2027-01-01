@@ -272,7 +272,8 @@ fast it changes there is taken into account (`weather_evenly`).
 *Rays beside each other have to look at places beside each other,* and nothing that shows may hang on a yes or no. Wherever two
 neighbours differ by a step, one hits a thin sheet that the other misses, or small eddies are left out from one look to the next, there is
 a line in the picture: contour lines on clouds and torn stripes at their rims, which wander as the eye moves, like an oil film. So a ray
-does not look for the rim of a cloud to step through it from there. Whoever changes the march can see how far it is from right: with
+does not look for the rim of a cloud to step through it from there. Only if a jump through air has ended in a cloud does it go back to before its rim
+(`weather_step_back`): the field only guesses how far away a flat top is, and the metres it would miss are the brightest. Whoever changes the march can see how far it is from right: with
 `WEATHER_APART` 0.01, `WEATHER_APART_FAR` 0.1, light at every hundredth of what is seen and as many looks as it likes it is as good as
 exact, and the clouds of a headset take 5 to 19 ms. That shows what the looks get wrong, not what the light does: a line where one march
 takes over from another, at 400 m or 3.5 km, is in both. And compare with two eyes as well (`--two-eyes`): the picture they share takes

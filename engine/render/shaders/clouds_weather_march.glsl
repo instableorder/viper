@@ -422,9 +422,9 @@ vec3 weather_light_up(CloudRay ray, WeatherPlace here, WeatherShown shown, float
     if (shown.much.x > 0.003) {
         lit = weather_glow_lit(at, p, foot, sky.sunlight, sky.light.to_sun, phase, min(depth, -log(CLOUD_SHOWN)));
         // The cells this light is kept in know nothing of small heads and creases: with the same light on all their sides a cloud looks
-        // molten. Most of it comes from where the sun is. Not on a calm sheet.
+        // molten. Most of it comes from where the sun is. Not on a calm sheet, and not on what dissolves: that has no heads, it would get a wrinkled skin.
         float learns = (1.0 - pow(0.6, shown.much.x / CLOUD_SHOWN)) * smoothstep(0.15, 0.35, exp(-depth));
-        last.faced = mix(last.faced, vec2((1.0 - weather_calm(p.fray)) * weather_facing, 1.0), learns);
+        last.faced = mix(last.faced, vec2(weather_firm(p.fray) * (1.0 - weather_calm(p.fray)) * weather_facing, 1.0), learns);
     }
     vec3 thrown = weather_glow_thrown(at, p, sky.all_sunlight, sky.light) * (1.0 + pc.relief * last.faced.x / max(last.faced.y, 1.0e-4));
     vec2 bright = vec2(lit.g, thrown.g);
@@ -513,6 +513,26 @@ struct WeatherWay {
 // So far it has come: through air as far as there is surely no cloud.
 float weather_come(WeatherWay way) { return way.here.t + (way.near ? 0.0 : way.room); }
 
+// A jump through air ends in front of a cloud or in it: over a flat top the field only guesses how far that is. Whoever began where the jump has
+// ended would miss the first metres, which are the brightest, another number of them in each ray: there would be arcs on the cloud that wander as
+// the eye moves. So the ray goes back to where there is just so much room left, `least`, or at least to where it was surely outside.
+void weather_step_back(CloudRay ray, WeatherPlace last, float last_room, float least, float reach, float foot, inout WeatherWay way) {
+    for (int k = 0; k < 4 && (k == 0 || way.room < 0.0); ++k) {
+        ray_does(RAY_IN_AIR);
+        float part = clamp((last_room - least) / max(last_room - way.room, 1.0e-3), 0.0, 1.0);
+        WeatherPlace there = weather_place(ray, mix(last.t, way.here.t, part), foot);
+        float room = weather_room(there.inside, reach, foot);
+        if (room > least) {
+            last = there;
+            last_room = room;
+        } else {
+            way.here = there;
+            way.room = room;
+        }
+    }
+    way.here = way.room < 0.0 ? last : way.here;
+}
+
 // Through air, as far as there is surely no cloud. `pace`: cloud_pace. `left`: the looks it still has.
 void weather_through_air(CloudRay ray, float start, float end, float pace, inout int left, inout WeatherWay way) {
     for (int k = 0; k < WEATHER_LOOKS_AT_ONCE && !way.near && way.here.t + way.room < end && left > 0; ++k, --left) {
@@ -528,13 +548,10 @@ void weather_through_air(CloudRay ray, float start, float end, float pace, inout
         way.room = max(weather_clear(here.at) - 2.0 * foot, weather_room(here.inside, reach, foot));
         float least = 0.5 * max(weather_piece(voxel, foot), pace);
         way.near = way.room <= least;
+        way.here = here;
         if (way.near && last_room > 0.0) {
-            // The piece begins where there is just so much room left, not where the jump has ended: that is another place for each ray.
-            float part = clamp((last_room - least) / max(last_room - way.room, 1.0e-3), 0.0, 1.0);
-            here.t = mix(last.t, t, part);
-            here.at = mix(last.at, here.at, part);
-            here.inside = mix(last.inside, here.inside, part);
-            here.crisp = mix(last.crisp, here.crisp, part);
+            weather_step_back(ray, last, last_room, least, reach, foot, way);
+            here = way.here;
         }
         way.whole = min(here.inside, -0.5 * foot);
         way.water = 0.0;
@@ -543,7 +560,6 @@ void weather_through_air(CloudRay ray, float start, float end, float pace, inout
             way.whole = WEATHER_SHAPE_M * weather_detailed(here.at, WeatherPoint(here.inside / WEATHER_SHAPE_M, here.crisp, here.voxel, here.next, 0.0), foot);
             way.water = weather_shape_ramp(way.whole, here.crisp, foot);
         }
-        way.here = here;
     }
 }
 
