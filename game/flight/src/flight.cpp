@@ -205,6 +205,10 @@ void Flight::arm(sim::World& world, const weapons::WeaponLibrary& library, sim::
     f16_->arm(world, library, events, replace);
 }
 
+sim::Entity Flight::spawn_ai(sim::World& world, const Spawn& spawn) {
+    return f16_->spawn_ai(world, spawn);
+}
+
 sim::SimId Flight::player() const noexcept {
     return f16_->player();
 }

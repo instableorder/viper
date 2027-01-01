@@ -18,9 +18,12 @@
 // One of the jets is the player's: the commands, the stores control, the rail
 // seeker and the release cue are its own. Each jet has a flight-model object,
 // which holds its dynamic state between ticks; the data behind them is shared.
+// The others carry a Manoeuvre (manoeuvre.hpp), which an AI pilot writes, and have
+// neither stores control nor dispenser: what hangs on them is weight and drag.
 #pragma once
 
 #include <viper/flight/flight.hpp>
+#include <viper/flight/manoeuvre.hpp>
 #include <viper/fm/f16.hpp>
 #include <viper/sim/ecs.hpp>
 #include <viper/sim/presentation.hpp>
@@ -61,6 +64,11 @@ public:
     // spawn.altitude > 0) over the environment's surface and create its
     // entity. Returns a null entity if the world already has it.
     sim::Entity spawn(sim::World& world, const Spawn& spawn);
+
+    // Another jet, in the air or on the ground, in the same way; it flies straight
+    // until somebody writes its Manoeuvre. Its elevation, wind and date are the
+    // player's: those of `spawn` do not count.
+    sim::Entity spawn_ai(sim::World& world, const Spawn& spawn);
 
     // The player's jet: who it is (invalid in a world without one), and its flight
     // model, which is always there.
@@ -154,6 +162,7 @@ private:
     std::shared_ptr<const fm::F16Data> data_;
     Airframe player_;
     std::vector<Airframe> others_;
+    HandsData hands_;
     // Armament (setup, not state): null library = no weapons.
     const weapons::WeaponLibrary* library_ = nullptr;
     sim::EventBuffer* events_ = nullptr;

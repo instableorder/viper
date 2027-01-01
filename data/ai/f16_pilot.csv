@@ -1,0 +1,9 @@
+# f16_pilot: how an AI pilot flies the F-16 (game/flight/manoeuvre.hpp: the keys with stick_, from a lift direction, g and throttle to the stick; game/ai/pilot.hpp: the others). Found by trying with viper_ai_bench, which says whether a change makes it better. Edit freely; read when the world is made.
+key,value,unit,page,status,basis
+stick_roll_gain,4,1/s,,estimated,"deg/s of roll for each degree the lift is off; higher overshoots"
+stick_roll_rate,250,deg/s,,estimated,"most it asks for; full stick gives about 300"
+stick_roll_damping,0.15,-,,estimated,"share of the roll rate's error taken back near the wanted direction"
+stick_load_gain,2,-,,estimated,"g more to ask for, for each g too little"
+stick_load_integral,0.3,1/s,,estimated,"the same for each second it lasts"
+stick_load_held_most,3,g,,estimated,"most the integral adds; the FLCS takes back about 2 g near its angle of attack limit"
+stick_alpha_limit,24,deg,,estimated,"just below the FLCS's angle of attack limit: more stick gives nothing there"

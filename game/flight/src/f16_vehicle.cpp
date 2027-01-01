@@ -169,6 +169,7 @@ std::uint8_t next_alternating(const fm::StoresState& stores, fm::Store kind,
 static_assert(PilotControls::kComponentId == world::component::kPilotControls);
 static_assert(FmState::kComponentId == world::component::kFmState);
 static_assert(StoresControl::kComponentId == world::component::kStoresControl);
+static_assert(Manoeuvre::kComponentId == world::component::kManoeuvre);
 static_assert(Dispenser::kComponentId == world::component::kDispenser);
 static_assert(kind::kF16 == world::kind::kJet);
 
@@ -190,6 +191,7 @@ F16Vehicle::F16Vehicle(sim::World& world, const std::filesystem::path& data_dir,
                        world::Environment& env)
     : data_(fm::F16Data::load(data_dir / "fm")),
       player_{.id = {}, .model = std::make_unique<fm::F16>(data_)},
+      hands_(HandsData::load(data_dir / "ai" / "f16_pilot.csv", *data_->flcs)),
       env_(env),
       tunings_(std::make_unique<Tunings>()) {
     sim::Ecs& ecs = world.ecs();
@@ -202,6 +204,7 @@ F16Vehicle::F16Vehicle(sim::World& world, const std::filesystem::path& data_dir,
     ecs.register_component<FmState>();
     ecs.register_component<StoresControl>();
     ecs.register_component<Dispenser>();
+    ecs.register_component<Manoeuvre>();
 
     sim::Tunables& t = world.tunables();
     tunings_->pitch_trim_rate =
@@ -300,6 +303,24 @@ sim::Entity F16Vehicle::spawn(sim::World& world, const Spawn& spawn) {
     return e;
 }
 
+sim::Entity F16Vehicle::spawn_ai(sim::World& world, const Spawn& spawn) {
+    sim::Ecs& ecs = world.ecs();
+    Airframe jet{.id = {}, .model = std::make_unique<fm::F16>(data_)};
+    place(*jet.model, spawn);
+    const sim::Entity e = ecs.create<PilotControls, FmState, Manoeuvre, world::Kinematics,
+                                     world::Signature, world::Health>();
+    jet.id = ecs.sim_id(e);
+    begin(ecs, e, *jet.model, spawn);
+    const PilotControls& pc = ecs.get<PilotControls>(e);
+    Manoeuvre& m = ecs.get<Manoeuvre>(e);
+    m = Manoeuvre{};
+    m.lift = sim::rotate(jet.model->state().attitude, {0.0, 0.0, -1.0});
+    m.throttle = pc.axes[axis::kThrottle];
+    m.gear_down = pc.gear_down;
+    others_.push_back(std::move(jet));
+    return e;
+}
+
 void F16Vehicle::publish(const fm::F16& model, world::Kinematics& k, world::Signature& sig,
                          bool first) const {
     const fm::BodyState& s = model.state();
@@ -317,7 +338,11 @@ void F16Vehicle::restore(sim::World& world) {
     player_.dead = false;
     others_.clear();
     world.ecs().each<FmState>([&](sim::Entity e, const FmState& st) {
-        Airframe& jet = player_;
+        const bool ai = world.ecs().has<Manoeuvre>(e);
+        if (ai) {
+            others_.push_back({.id = {}, .model = std::make_unique<fm::F16>(data_)});
+        }
+        Airframe& jet = ai ? others_.back() : player_;
         jet.id = world.ecs().sim_id(e);
         jet.dead = world.ecs().has<world::Health>(e) && world.ecs().get<world::Health>(e).dead != 0;
         if (!world.ecs().has<world::Kinematics>(e) || !world.ecs().has<world::Signature>(e)) {
@@ -328,17 +353,19 @@ void F16Vehicle::restore(sim::World& world) {
         // Not reachable from a pre-W06 snapshot (PilotControls v2 refuses it
         // first, with a version message); kept for a snapshot that lacks only
         // this component.
-        if (!world.ecs().has<StoresControl>(e)) {
+        if (!ai && !world.ecs().has<StoresControl>(e)) {
             VIPER_LOG_WARN("flight",
                            "the jet in this snapshot has no stores control (saved by an older "
                            "build): it cannot release stores");
         }
-        if (!world.ecs().has<Dispenser>(e)) {
+        if (!ai && !world.ecs().has<Dispenser>(e)) {
             VIPER_LOG_WARN("flight",
                            "the jet in this snapshot has no dispenser (saved by an older "
                            "build): it cannot dispense decoys");
         }
-        env_.set_flat_elevation(st.ground_elevation);
+        if (!ai) {
+            env_.set_flat_elevation(st.ground_elevation);
+        }
         env_.atmosphere().geoid_undulation = st.geoid_undulation;
         const std::span<const double> values{st.values.data(), st.size};
         if (st.layout != jet.model->state_layout()) {
@@ -956,10 +983,22 @@ void F16Vehicle::step(sim::World& world) {
                     (held(action::kTrimNoseRight) - held(action::kTrimNoseLeft)) * yaw_rate * dt,
                 -kYawTrimLimit, kYawTrimLimit);
 
+            const bool ai = world.ecs().has<Manoeuvre>(e);
+            if (ai) {
+                Manoeuvre& m = world.ecs().get<Manoeuvre>(e);
+                const Stick stick = follow(m, hands_, jet.model->state(),
+                                           jet.model->flight_data(env_.atmosphere()), dt);
+                pc.axes[axis::kPitch] = stick.pitch;
+                pc.axes[axis::kRoll] = stick.roll;
+                pc.axes[axis::kThrottle] = m.throttle;
+                pc.gear_down = m.gear_down;
+                pc.speed_brake = m.speed_brake;
+            }
+
             fm::Controls c;
             c.pitch = pc.axes[axis::kPitch];
             c.roll = pc.axes[axis::kRoll];
-            if (displacement) {
+            if (displacement && !ai) {
                 c.pitch = skip_breakout(c.pitch, kPitchBreakoutAft, kPitchBreakoutFwd);
                 c.roll = skip_breakout(c.roll, kRollBreakout, kRollBreakout);
             }

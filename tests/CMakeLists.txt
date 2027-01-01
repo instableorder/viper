@@ -347,6 +347,13 @@ add_test(NAME headless_flight_terrain_acmi
   COMMAND viper_headless --world flight --theatre ${PROJECT_SOURCE_DIR}/data/terrain/nellis-test
           --seconds 5 --acmi ${CMAKE_BINARY_DIR}/flight-test.acmi)
 
+# AI pilots fly the F-16 without a window: numbers, checks and a Tacview file.
+add_executable(viper_ai_bench ai/ai_bench.cpp)
+target_link_libraries(viper_ai_bench PRIVATE viper::fight viper::flight viper::sim)
+target_compile_definitions(viper_ai_bench PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
+viper_target(viper_ai_bench)
+add_test(NAME ai_bench COMMAND viper_ai_bench)
+
 # The cockpit sound rendered offline (plan B): the scripted demo, and a short
 # flight world run with its sound written to a WAV file.
 add_test(NAME headless_sound_demo

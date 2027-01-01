@@ -343,6 +343,9 @@ public:
     // Put the jet on the runway, engine running at idle, in a new world.
     void populate(sim::World& world, const Spawn& spawn = {});
 
+    // Add an F-16 that an AI pilot flies, by its Manoeuvre (F16Vehicle::spawn_ai).
+    sim::Entity spawn_ai(sim::World& world, const Spawn& spawn);
+
     // Fly over this ground (the M4 terrain service) instead of the flat
     // plane at the spawn elevation, with mean sea level this far above the
     // ellipsoid (geoid undulation N, m; for the air data and altitude). Call

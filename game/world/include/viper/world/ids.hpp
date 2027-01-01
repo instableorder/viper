@@ -16,6 +16,7 @@ inline constexpr sim::ComponentId kPilotControls = 16;
 inline constexpr sim::ComponentId kFmState = 17;
 inline constexpr sim::ComponentId kStoresControl = 18;
 inline constexpr sim::ComponentId kDispenser = 19;
+inline constexpr sim::ComponentId kManoeuvre = 20;
 // world 24-31
 inline constexpr sim::ComponentId kKinematics = 24;
 inline constexpr sim::ComponentId kSignature = 25;

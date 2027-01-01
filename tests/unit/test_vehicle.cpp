@@ -3,10 +3,13 @@
 #include "test_harness.hpp"
 
 #include <viper/flight/flight.hpp>
+#include <viper/flight/manoeuvre.hpp>
 #include <viper/session/session.hpp>
+#include <viper/sim/geo.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/vehicle.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/components.hpp>
 
 #include <array>
 #include <filesystem>
@@ -155,8 +158,80 @@ VIPER_TEST("vehicles: the F-16 is the flight world's one vehicle type") {
     CHECK(poses.size() == 1);
     CHECK(poses[0].id == s[0].id.value);
     CHECK(poses[0].ecef.x == f.view(w).ecef.x);
-    // One F-16 per world for now: a second one is refused.
+    // The player has one F-16: a second one is refused.
     f.populate(w);
     CHECK(w.ecs().entities(sim::mask_of<flight::FmState>()).size() == 1);
     CHECK(w.ecs().alive_count() == 3);  // the jet, the clock and the weapons data
+}
+
+namespace {
+
+// The player's F-16 and one that an AI pilot flies, side by side.
+struct TwoJets {
+    sim::World world{3};
+    session::Session session{world, std::filesystem::path(VIPER_DATA_DIR), nullptr};
+    sim::SimId other;
+
+    void populate() {
+        flight::Spawn spawn;
+        spawn.altitude = 6000.0;
+        spawn.tas = 220.0;
+        session.flight.populate(world, spawn);
+        spawn.lon_deg += 0.01;
+        other = world.ecs().sim_id(session.flight.spawn_ai(world, spawn));
+    }
+    [[nodiscard]] const viper::world::Kinematics& motion(sim::SimId id) const {
+        return world.ecs().get<viper::world::Kinematics>(world.ecs().find(id));
+    }
+    void turn_right() {
+        const viper::world::Kinematics& k = motion(other);
+        const sim::geo::Geodetic at = sim::geo::to_geodetic(k.ecef);
+        const sim::Vec3 up = -sim::geo::ned_frame(at.latitude, at.longitude).down;
+        flight::Manoeuvre& m = world.ecs().get<flight::Manoeuvre>(world.ecs().find(other));
+        m.lift = sim::normalized(sim::normalized(sim::cross(k.velocity, up)) + up);
+        m.load = 3.0;
+        m.throttle = 1.0;
+    }
+};
+
+}  // namespace
+
+VIPER_TEST("vehicles: the HOTAS moves the player's F-16 and no other") {
+    TwoJets still;
+    still.populate();
+    TwoJets moved;
+    moved.populate();
+    for (const std::size_t a : {flight::axis::kPitch, flight::axis::kRoll}) {
+        CHECK(moved.world.submit({0, flight::command::kAxis, static_cast<std::uint32_t>(a), 0.5}));
+    }
+    CHECK(moved.world.submit({0, flight::command::kAxis, flight::axis::kThrottle, 1.0}));
+    CHECK(moved.world.submit({0, flight::command::kAction, flight::action::kGearToggle, 1.0}));
+    still.world.run_until(800);
+    moved.world.run_until(800);
+    CHECK(moved.motion(moved.other).ecef == still.motion(still.other).ecef);
+    const sim::SimId player = moved.session.flight.player();
+    CHECK(player.valid() && player != moved.other);
+    CHECK(sim::norm(moved.motion(player).ecef - still.motion(player).ecef) > 10.0);
+    // The cockpit shows the player's jet.
+    const flight::JetView view = moved.session.flight.view(moved.world);
+    CHECK(view.ecef == moved.motion(player).ecef);
+    CHECK(view.axes[flight::axis::kRoll] == 0.5);
+}
+
+VIPER_TEST("vehicles: an F-16 follows its Manoeuvre, also after a snapshot") {
+    TwoJets a;
+    a.populate();
+    a.turn_right();
+    a.world.run_until(700);  // in the middle of the turn
+    TwoJets b;
+    b.other = a.other;
+    CHECK(sim::load_snapshot(b.world, sim::save_snapshot(a.world)).ok);
+    CHECK(b.session.flight.player() == a.session.flight.player());
+    CHECK(b.world.state_hash() == a.world.state_hash());
+    const sim::Vec3 before = a.motion(a.other).velocity;
+    a.world.run_until(2000);
+    b.world.run_until(2000);
+    CHECK(b.world.state_hash() == a.world.state_hash());
+    CHECK(sim::dot(sim::normalized(before), sim::normalized(a.motion(a.other).velocity)) < 0.95);
+    CHECK(a.session.flight.vehicles().states(a.world).size() == 2);
 }
