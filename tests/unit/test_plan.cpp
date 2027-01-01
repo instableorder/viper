@@ -117,7 +117,7 @@ VIPER_TEST("plan: whatever one does, the file can hold it, and undo leads back")
     constexpr std::array<std::string_view, 9> kValues{
         "", "450", "18:50", "18:50:30", "target", "turn", "first go", "#1", "a=b \"c\""};
     constexpr std::array<std::string_view, 4> kFlightKeys{"takeoff", "wind", "stores", "date"};
-    constexpr std::array<std::string_view, 6> kFlightValues{"",      "06:30", "310/20",
+    constexpr std::array<std::string_view, 6> kFlightValues{"",         "06:30", "310/20",
                                                             "5.5/7.25", "calm",  "-,x y,\""};
     viper::core::Pcg32 random{20270101, 1};
     const auto any = [&random](std::size_t below) {

@@ -67,10 +67,10 @@ mission::Route route_with(std::string_view last) {
     std::vector<mission::RouteError> errors;
     CHECK(
         mission::parse_plan("steerpoint 36.5 -115.0 alt=20000\n"
-                             "steerpoint 37.1667 -115.0 alt=20000\n"
-                             "steerpoint 37.1667 -115.84 alt=20000 " +
-                                 std::string{last} + "\nsteerpoint 36.5 -115.84 alt=20000\n",
-                             plan, errors));
+                            "steerpoint 37.1667 -115.0 alt=20000\n"
+                            "steerpoint 37.1667 -115.84 alt=20000 " +
+                                std::string{last} + "\nsteerpoint 36.5 -115.84 alt=20000\n",
+                            plan, errors));
     return plan.route;
 }
 
@@ -196,6 +196,7 @@ VIPER_TEST("route check: a plan says what a flight begins with, and keeps the re
     CHECK(spawn.loadout[3] == fm::Store::kTank370 && spawn.loadout[1] == fm::Store::kNone);
     CHECK(flight::set_conditions(spawn, before).empty());
     CHECK(flight::conditions(spawn) == before);
-    CHECK(!flight::set_conditions(spawn, {.takeoff_s = {}, .wind = {}, .stores = "tank370"}).empty());
+    CHECK(
+        !flight::set_conditions(spawn, {.takeoff_s = {}, .wind = {}, .stores = "tank370"}).empty());
     CHECK(flight::conditions(spawn) == before);
 }

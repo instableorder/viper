@@ -235,8 +235,7 @@ VIPER_TEST("steering: whoever follows it flies the example route") {
     constexpr double kBreakout = fm::F16Flcs::kRollBreakout / fm::F16Flcs::kRollForce;
     std::string error;
     const mission::Route route =
-        mission::load_plan(std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route",
-                            error)
+        mission::load_plan(std::filesystem::path{VIPER_DATA_DIR} / "routes" / "ranges.route", error)
             .value_or(mission::Plan{})
             .route;
     CHECK(route.size() == 14);

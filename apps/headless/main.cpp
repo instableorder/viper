@@ -38,8 +38,8 @@
 //                           the jet
 //     --check-route FILE    print the legs of a route (viper/mission/route.hpp) and whether the
 //                           jet can fly them, and quit. --date is the take-off, --loadout the
-//                           stores, unless the file says so. Exit code 1 if it cannot, or if the file has
-//                           errors
+//                           stores, unless the file says so. Exit code 1 if it cannot, or if the
+//                           file has errors
 //     --acmi FILE           with --world flight: write the flight as a Tacview ACMI file
 //     --sound-out FILE      with --world flight: render the cockpit sound to a WAV file
 //                           (48 kHz stereo, offline, no audio device)
@@ -596,8 +596,8 @@ int main(int argc, char** argv) {
         return run_check_route(o);
     }
     if (!o.flight && o.replay.empty() &&
-        (o.altitude != 0.0 || o.tas != 0.0 || o.begin.loadout != flight::Spawn{}.loadout || !o.store_weapons.empty() ||
-         o.fight || !o.route.empty())) {
+        (o.altitude != 0.0 || o.tas != 0.0 || o.begin.loadout != flight::Spawn{}.loadout ||
+         !o.store_weapons.empty() || o.fight || !o.route.empty())) {
         VIPER_LOG_WARN(
             "headless",
             "--altitude/--tas/--loadout/--store-weapon/--fight/--route need --world flight; "
