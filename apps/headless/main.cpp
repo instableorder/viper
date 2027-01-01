@@ -34,6 +34,8 @@
 //     --fight               with --world flight: with an AI bandit ahead
 //     --bandit RANGE,ALTITUDE[,BEHAVIOUR]  with --fight: its place and behaviour, as viper
 //                           --bandit
+//     --wingman [N]         with --world flight and --altitude: N AI pilots beside the jet, as
+//                           viper --wingman
 //     --acmi FILE           with --world flight: write the flight as a Tacview ACMI file
 //     --sound-out FILE      with --world flight: render the cockpit sound to a WAV file
 //                           (48 kHz stereo, offline, no audio device)
@@ -117,6 +119,7 @@ struct Options {
     std::vector<std::pair<viper::fm::Store, std::string>> store_weapons;
     bool fight = false;
     fight::Setup bandit;
+    int wingmen = 0;
     std::string acmi;
     std::string sound_out;
     std::string sound_tuning;
@@ -226,6 +229,12 @@ std::optional<Options> parse_args(int argc, char** argv) {
             const std::optional<fight::Setup> bandit = fight::parse_bandit(value());
             ok = bandit.has_value();
             o.bandit = bandit.value_or(o.bandit);
+        } else if (a == "--wingman") {
+            o.wingmen = 1;
+            if (i + 1 < argc && parse_number(std::string_view{argv[i + 1]}, o.wingmen)) {
+                ++i;
+            }
+            ok = o.wingmen >= 1 && o.wingmen <= fight::kMostWingmen;
         } else if (a == "--acmi") {
             o.acmi = value();
         } else if (a == "--console-script") {
@@ -327,6 +336,7 @@ fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService
     if (o.fight) {
         start.bandit = o.bandit;
     }
+    start.wingmen = o.wingmen;
     return start;
 }
 

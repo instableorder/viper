@@ -4,10 +4,12 @@
 #include "flights.hpp"
 #include "test_harness.hpp"
 
+#include <viper/ai/pilot.hpp>
 #include <viper/avionics/radar.hpp>
 #include <viper/fight/fight.hpp>
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/sim/geo.hpp>
 #include <viper/sim/replay.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
@@ -19,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -238,6 +241,54 @@ VIPER_TEST("flight world: a start brings its seed, air, stores, radar and bandit
     CHECK(game.flying.session.flight.view(game.world).stores[1] == fm::Store::kNone);
     CHECK(radar().mode == av::RadarMode::Search);
     CHECK(game.count(fl::kind::kBandit, fl::kind::kBandit) == 0);
+}
+
+VIPER_TEST("flight world: wingmen begin beside and behind the player, at the same height") {
+    fi::Start start = intercept();
+    start.spawn.heading_deg = 90.0;
+    start.wingmen = 2;
+    Game game;
+    CHECK(game.load(state_of(start)));
+    CHECK(game.count(fl::kind::kF16, fl::kind::kF16) == 3);
+    const auto& ecs = game.world.ecs();
+    const auto motion = [&](sim::Entity e) { return ecs.get<viper::world::Kinematics>(e); };
+    const sim::SimId player = game.flying.session.flight.player();
+    const viper::world::Kinematics lead = motion(ecs.find(player));
+    const sim::geo::Geodetic at = sim::geo::to_geodetic(lead.ecef);
+    const sim::geo::NedFrame ned = sim::geo::ned_frame(at.latitude, at.longitude);
+    double n = 1.0;
+    for (const sim::Entity e : ecs.entities(sim::mask_of<viper::ai::Pilot>())) {
+        CHECK(ecs.sim_id(e) != player);
+        const sim::Vec3 away = motion(e).ecef - lead.ecef;
+        // East is ahead, so south is to the right.
+        CHECK(std::abs(sim::dot(away, ned.north) + 300.0 * n) < 1.0);
+        CHECK(std::abs(sim::dot(away, ned.east) + 150.0 * n) < 1.0);
+        CHECK(std::abs(sim::dot(away, ned.down)) < 1.0);
+        CHECK(sim::norm(motion(e).velocity - lead.velocity) < 1.0);
+        n += 1.0;
+    }
+    CHECK(n == 3.0);
+}
+
+VIPER_TEST("flight world: no wingmen on the runway, and none left from the last flight") {
+    fi::Start air = intercept();
+    air.wingmen = 3;
+    Game game;
+    CHECK(game.load(state_of(air)));
+    game.fly(1);
+    fi::Start runway = on_the_runway();
+    runway.wingmen = 1;
+    CHECK(game.load(state_of(runway)));
+    CHECK(game.count(fl::kind::kF16, fl::kind::kF16) == 1);
+    game.fly(1);
+
+    // The same flight again is the same for the wingmen, too.
+    CHECK(game.load(state_of(air)));
+    game.fly(5);
+    Game fresh;
+    CHECK(fresh.load(state_of(air)));
+    fresh.fly(5);
+    CHECK(game.world.state_hash() == fresh.world.state_hash());
 }
 
 VIPER_TEST("flights: each has a recording that replays, and an ACMI file") {

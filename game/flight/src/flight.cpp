@@ -249,6 +249,7 @@ std::vector<sim::EntityPose> Flight::entities(const sim::World& world) const {
 
 JetView Flight::view(const sim::World& world) const {
     JetView v;
+    v.id = player();
     world.ecs().each<PilotControls>([&](sim::Entity e, const PilotControls& pc) {
         if (world.ecs().sim_id(e) != player()) {
             return;

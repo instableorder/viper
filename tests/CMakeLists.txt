@@ -414,6 +414,17 @@ set_tests_properties(headless_fight_load PROPERTIES
   FIXTURES_REQUIRED fight_recording
   PASS_REGULAR_EXPRESSION "flight world: [^\n]*tick 1200(.|\n)*done: tick 1600")
 
+# The same with wingmen: only the files bring them.
+add_test(NAME headless_wingman_record
+  COMMAND viper_headless --world flight --no-terrain --altitude 6096 --tas 206 --wingman 2 --fight
+          --seconds 6 --record ${CMAKE_BINARY_DIR}/wingman.vrec --acmi ${CMAKE_BINARY_DIR}/wingman.acmi)
+set_tests_properties(headless_wingman_record PROPERTIES FIXTURES_SETUP wingman_recording)
+add_test(NAME headless_wingman_replay
+  COMMAND viper_headless --world flight --no-terrain --replay ${CMAKE_BINARY_DIR}/wingman.vrec)
+set_tests_properties(headless_wingman_replay PROPERTIES
+  FIXTURES_REQUIRED wingman_recording
+  PASS_REGULAR_EXPRESSION "OK: ticks 0 to 2400, [0-9]+ hashes checked")
+
 # weapons.reload through the headless console: both apps call
 # session::weapons_reload (unit-tested in test_session.cpp); this exercises the
 # console path end to end. The windowed viper is not run here: it needs a

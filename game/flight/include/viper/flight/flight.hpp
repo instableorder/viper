@@ -244,6 +244,7 @@ inline constexpr std::uint32_t kBandit =
 
 // What the HUD and overlay read about the jet (presentation, DR-02).
 struct JetView {
+    sim::SimId id;  // who it is among the published entities
     // The state point, the jet's centre of gravity. The store stations and the
     // design eye are measured from the 0.35 c reference point, cg_aft (up to
     // 3.5 cm) ahead of it, and a store released from a station spawns at its

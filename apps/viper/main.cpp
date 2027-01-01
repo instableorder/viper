@@ -181,7 +181,10 @@
 //                          unless --air is given
 //     --bandit NM,FT,BEHAVIOUR  bandit range ahead, altitude and behaviour
 //                          (straight, weave or fight; default 25,20000,fight)
-//     --bandit-model FILE  draw bandits with this glTF model (default
+//     --wingman [N]        1 to 3 AI pilots beside you, with the same jet and stores, in every
+//                          flight that starts in the air. For now they hold the heading,
+//                          altitude and speed they begin with
+//     --bandit-model FILE  draw bandits and wingmen with this glTF model (default
 //                          <cache dir>/models/f16c.glb if built; "none": not drawn)
 //     --model FILE         view a glTF model (.glb/.gltf): it hangs in the sky and the
 //                          camera orbits it (testbed world, no terrain unless --theatre
@@ -395,6 +398,7 @@ struct Options {
     std::string cockpit;  // cockpit model (.glb)
     bool fight = false;
     viper::fight::Setup bandit;
+    int wingmen = 0;
     std::string bandit_model;
     std::string model;  // --model: the viewer
     // Sound.
@@ -783,6 +787,12 @@ bool parse_options(std::span<const std::string> args, bool view_only, Options& o
             const std::optional<fight::Setup> bandit = fight::parse_bandit(value());
             ok = bandit.has_value();
             o.bandit = bandit.value_or(o.bandit);
+        } else if (a == "--wingman") {
+            o.wingmen = 1;
+            if (i + 1 < args.size() && parse_number(std::string_view{args[i + 1]}, o.wingmen)) {
+                ++i;
+            }
+            ok = o.wingmen >= 1 && o.wingmen <= fight::kMostWingmen;
         } else if (a == "--bandit-model") {
             o.bandit_model = value();
         } else if (a == "--place-model") {
@@ -1229,6 +1239,7 @@ fight::Start start_of(const Options& o, const viper::terrain::EnvironmentService
     if (o.fight) {
         start.bandit = o.bandit;
     }
+    start.wingmen = o.wingmen;
     return start;
 }
 
@@ -1474,7 +1485,7 @@ int main(int argc, char** argv) {
                                                                                 : named;
     };
     const std::string cockpit_file = model_file(o.cockpit, "f16c_cockpit.glb");
-    const std::string bandit_file = o.fight || !o.load.empty() || o.has_menus
+    const std::string bandit_file = o.fight || o.wingmen > 0 || !o.load.empty() || o.has_menus
                                         ? model_file(o.bandit_model, "f16c.glb")
                                         : o.bandit_model;
     // --cockpit: drawn in the aircraft's frame every frame; the eye moves to
@@ -1503,7 +1514,7 @@ int main(int argc, char** argv) {
             VIPER_LOG_WARN("app", "--cockpit: no pt_eye_design; keeping the engine's eye");
         }
     }
-    // --bandit-model: every bandit drawn with it, and the jet behind the main menu.
+    // --bandit-model: every other aircraft drawn with it, and the jet behind the main menu.
     std::optional<render::ModelId> bandit_model;
     if (!bandit_file.empty()) {
         viper::asset::Model model;
@@ -1514,7 +1525,7 @@ int main(int argc, char** argv) {
                 return 5;
             }
         } else if (o.bandit_model.empty()) {
-            VIPER_LOG_WARN("app", "bandits are not drawn: {}", error);
+            VIPER_LOG_WARN("app", "other aircraft are not drawn: {}", error);
         } else {
             VIPER_LOG_ERROR("app", "--bandit-model: {}", error);
             return 2;
@@ -2829,7 +2840,9 @@ int main(int argc, char** argv) {
                                                                 kMenuJetMetres, kMenuJetUpDeg));
                 } else if (bandit_model) {
                     for (const sim::EntityPose& e : jet_now.entities) {
-                        if (e.kind == flight::kind::kBandit) {
+                        const bool wingman =
+                            e.kind == flight::kind::kF16 && e.id != jet_now.player.id.value;
+                        if (wingman || e.kind == flight::kind::kBandit) {
                             scene.models.push_back(
                                 {*bandit_model, e.ecef, render::to_matrix(e.attitude), {}});
                         }

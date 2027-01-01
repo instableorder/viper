@@ -52,6 +52,7 @@ client (connect with the Tracy GUI v0.15).
 build/linux-clang/apps/viper                 # the main menu: pick a flight and fly it
 build/linux-clang/apps/viper --fly           # at once: the F-16 on the Nellis runway, engine running
 build/linux-clang/apps/viper --air 36.2,-115.08,6000,30,350   # in the air: lat,lon,ft,hdg,kt
+build/linux-clang/apps/viper --air 36.75,-115.45,20000,0,400 --wingman   # with an AI pilot beside you
 build/linux-clang/apps/viper --wind 300,15                      # steady wind: from 300 true at 15 kt
 build/linux-clang/apps/viper --weather 1 --utc 2026-02-09T18:00 # clouds, rain and haze of a weather that goes on
 build/linux-clang/apps/viper --fires --wind 230,8               # smoke of fires in the desert around Las Vegas

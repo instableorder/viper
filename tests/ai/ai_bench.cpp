@@ -146,11 +146,12 @@ bool manoeuvres(const Options& o) {
         sim::Vec3 last_path;
     };
     std::vector<Row> rows;
+    double west = -115.5;
     for (const Speed& speed : kSpeeds) {
         for (std::size_t f = 0; f < kFigureNames.size(); ++f) {
             flight::Spawn spawn;
             spawn.lat_deg = 36.3 + 0.1 * static_cast<double>(f);
-            spawn.lon_deg = -115.5 + 0.1 * static_cast<double>(rows.size() / kFigureNames.size());
+            spawn.lon_deg = west;
             spawn.heading_deg = 0.0;
             spawn.altitude = 5000.0;
             spawn.tas = speed.knots * kKnots;
@@ -164,6 +165,7 @@ bool manoeuvres(const Options& o) {
                             .start = start,
                             .last_path = start.path});
         }
+        west += 0.1;
     }
     range.log_to(o.acmi.empty() ? "" : o.acmi + "manoeuvres.acmi");
 
