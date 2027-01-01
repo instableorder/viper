@@ -51,6 +51,7 @@ struct Pilot {
     // Any task
     double held_throttle = 0.0;  // what holds the speed, found while flying
     bool recovering = false;     // ground.hpp has the jet
+    std::uint32_t turn = 0;      // on which tick of a tenth of a second it decides
     std::uint64_t data = 0;      // PilotData::fingerprint it flies with
 
     template <typename S, typename V>
@@ -66,12 +67,13 @@ struct Pilot {
         v("arrived", s.arrived);
         v("held_throttle", s.held_throttle);
         v("recovering", s.recovering);
+        v("turn", s.turn);
         v("data", s.data);
     }
 };
 
-// data/ai/f16_pilot.csv, the keys that begin with hold_, route_ and circle_, and what ground.hpp
-// needs; SI units, angles in radians.
+// data/ai/f16_pilot.csv, all keys but those of the hands (flight/manoeuvre.hpp), and what
+// ground.hpp needs; SI units, angles in radians.
 struct PilotData {
     double turn_time = 0.0;          // s, to point the flight path where it should
     double bank = 0.0;               // rad, the most
@@ -82,6 +84,8 @@ struct PilotData {
     double throttle_integral = 0.0;  // the same for each second of it
     double throttle_damping = 0.0;   // less for each m/s^2 it speeds up
     double slowest = 0.0;            // m/s, calibrated airspeed
+    double climb_none = 0.0;         // g it could pull: with so few no climb
+    double climb_full = 0.0;         // and with so many the steepest
     double keep = 0.0;               // m above the ground
     double keep_look = 0.0;          // s, how far ahead it looks for that
     double route_climb_angle = 0.0;  // rad, the steepest on a route
@@ -112,11 +116,11 @@ public:
     // air: they cannot take off yet.
     sim::Entity spawn(sim::World& world, const flight::Spawn& spawn);
 
-    // Gives a jet made by spawn() the route and the task to fly it, from where it is to the
-    // steerpoint of this number and on, `side` metres to the right of it. Nothing happens if the
-    // route is empty.
-    static void fly_route(sim::World& world, const world::Environment& env, sim::Entity jet,
-                          const mission::Route& route, int number, double side);
+    // Gives a jet made by spawn() a route, in place of what it did, and the task to fly it: from
+    // where it is to the steerpoint of this number and on, `side` metres to the right of it.
+    // Nothing happens if the route is empty.
+    void fly_route(sim::World& world, sim::Entity jet, const mission::Route& route, int number,
+                   double side) const;
 
 private:
     void think(sim::World& world) const;

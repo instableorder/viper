@@ -36,7 +36,9 @@ struct GroundData {
     double pull = 0.0;        // g, the most it asks for
     double share = 0.0;       // of the load the jet should give, to count on
     double climb = 0.0;       // rad, how steeply it leaves
-    fm::Table1 most_load;     // g by dynamic pressure over weight, 1/m^2
+    // g by dynamic pressure over weight, 1/m^2. Measured up to Mach 1.05: in a faster dive the jet
+    // gives less, and the way out may come closer to the ground than the floor.
+    fm::Table1 most_load;
 
     // Throws std::runtime_error naming the key or the file if something is missing.
     static GroundData load(const std::map<std::string, double>& pilot,

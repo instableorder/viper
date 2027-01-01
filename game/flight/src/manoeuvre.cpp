@@ -16,10 +16,6 @@ constexpr double kDegPerRad = 57.29577951308232;
 // The least of the lift that stays above the horizon when upright, g: it bounds the
 // bank for a given turn.
 constexpr double kUprightLift = 0.5;
-// Farther than this from the wanted direction, rad, the jet rolls and hardly pulls.
-constexpr double kRollFirst = 1.2;
-constexpr double kRollFirstLoad = 1.5;  // g
-constexpr double kUnload = 0.8;         // g, less than 1 g when the lift points the other way
 // So much of a command goes through the trim inputs, as an autopilot's does, and only the rest
 // through the stick. The FLCS filters the stick's force before its breakout: a hand that makes
 // small corrections across it is always late, and the jet rocks.
@@ -69,6 +65,18 @@ Lift keep_upright(const Lift& wanted, const sim::Vec3& path, const fm::FlightDat
 
 }  // namespace
 
+double load_while_rolling(double load, double off) noexcept {
+    // Farther than this from the wanted direction the jet rolls and hardly pulls.
+    constexpr double kRollFirst = 1.2;      // rad
+    constexpr double kRollFirstLoad = 1.5;  // g
+    // On its way round from its back it unloads: what it pulled there would go towards the ground,
+    // and it rolls faster without.
+    constexpr double kUnload = 0.8;  // g
+    const double towards = core::dm::cos(off);
+    const double part = towards > 0.0 ? 1.0 + (load - 1.0) * towards : 1.0 + kUnload * towards;
+    return std::abs(off) > kRollFirst ? std::min(part, kRollFirstLoad) : part;
+}
+
 HandsData HandsData::load(const std::filesystem::path& csv, const fm::F16FlcsData& flcs) {
     const std::map<std::string, double> c = fm::load_constants(csv);
     HandsData d;
@@ -115,13 +123,7 @@ Stick follow(Manoeuvre& m, const HandsData& hands, const fm::BodyState& jet,
     const double roll = std::clamp(off * kDegPerRad * gain, -rate, rate);
     const double damping = hands.roll_damping * (air.rates_dps.x - roll);
 
-    // On its way round from its back it unloads: what it pulled there would go towards the ground,
-    // and it rolls faster without.
-    const double towards = core::dm::cos(off);
-    double load = towards > 0.0 ? 1.0 + (lift.load - 1.0) * towards : 1.0 + kUnload * towards;
-    if (std::abs(off) > kRollFirst) {
-        load = std::min(load, kRollFirstLoad);
-    }
+    const double load = load_while_rolling(lift.load, off);
     const double error = load - air.nz;
     if (error < 0.0 || air.alpha_deg < hands.alpha_limit) {
         m.held_load = std::clamp(m.held_load + error * hands.load_integral * dt,

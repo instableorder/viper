@@ -43,8 +43,7 @@ void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start,
         spawn.lat_deg = place.latitude.si() / kRadPerDeg;
         spawn.lon_deg = place.longitude.si() / kRadPerDeg;
         const sim::Entity jet = flying.pilots.spawn(world, spawn);
-        ai::Pilots::fly_route(world, flying.session.environment, jet, route,
-                              start.steerpoint.value_or(1), kWingmanRight * i);
+        flying.pilots.fly_route(world, jet, route, start.steerpoint.value_or(1), kWingmanRight * i);
     }
 }
 

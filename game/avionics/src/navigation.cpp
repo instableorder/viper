@@ -69,8 +69,11 @@ void Navigation::load(sim::World& world, sim::SimId platform, const mission::Rou
     if (route.empty()) {
         return;
     }
+    NavigationState* const had = of(world, platform);
     sim::Ecs& ecs = world.ecs();
-    NavigationState& s = ecs.get<NavigationState>(ecs.create<NavigationState>());
+    NavigationState& s =
+        had != nullptr ? *had : ecs.get<NavigationState>(ecs.create<NavigationState>());
+    s = NavigationState{};
     s.platform = platform;
     s.count = static_cast<std::uint8_t>(std::min(route.size(), mission::kMostSteerpoints));
     s.selected = static_cast<std::uint8_t>(std::clamp(number, 1, static_cast<int>(s.count)) - 1);

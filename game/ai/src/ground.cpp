@@ -19,11 +19,7 @@ constexpr double kRadPerDeg = 0.017453292519943295;
 constexpr double kStep = 0.25;       // s
 constexpr double kFineStep = 0.125;  // s, as long as it may roll
 constexpr double kRolling = 2.0;     // s
-// What the hands do before the lift is near to where it should be (flight/manoeuvre.cpp).
-constexpr double kRollFirst = 1.2;      // rad
-constexpr double kRollFirstLoad = 1.5;  // g
-constexpr double kUnload = 0.8;         // g
-constexpr double kRollEase = 0.33;      // s, from the angle that is left to the roll rate
+constexpr double kRollEase = 0.33;   // s, from the angle that is left to the roll rate
 // So far up and climbing, the rest of the way out no longer matters.
 constexpr double kAway = 1000.0;  // m
 // Above this pressure by weight the jet turns no tighter for more speed.
@@ -93,16 +89,12 @@ double clearance(const world::Kinematics& jet, const fm::FlightData& now,
         rolling += std::clamp(roll - rolling, -d.roll_start * step, d.roll_start * step);
         bank = dm::wrap_pi(bank + rolling * step);
 
-        const double towards = dm::cos(bank);
-        double wanted = climbing < steepest ? d.pull : sim::dot(up, above);
-        wanted = towards > 0.0 ? 1.0 + (wanted - 1.0) * towards : 1.0 + kUnload * towards;
-        if (std::abs(bank) > kRollFirst) {
-            wanted = std::min(wanted, kRollFirstLoad);
-        }
+        const double wanted =
+            flight::load_while_rolling(climbing < steepest ? d.pull : sim::dot(up, above), bank);
         load += std::clamp(wanted - load, -d.load_rate * step, d.load_rate * step);
         load = std::min(load, d.share * d.most_load(pressure));
 
-        const sim::Vec3 lift = above * towards + sim::cross(path, above) * dm::sin(bank);
+        const sim::Vec3 lift = above * dm::cos(bank) + sim::cross(path, above) * dm::sin(bank);
         // Falling makes it faster; on the way up the engine makes up for the height.
         const double along = -fm::kG0 * std::min(climbing, 0.0);
         const sim::Vec3 across = lift * (load * fm::kG0) - above * (fm::kG0 * sim::dot(up, above));

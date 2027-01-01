@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 
 namespace ai = viper::ai;
@@ -134,7 +136,7 @@ VIPER_TEST("ai ground: leaves a pilot alone who has room, and takes the jet from
     const fl::Flight& flight = game.flying.session.flight;
     const ai::GroundData rule =
         ai::PilotData::load(std::filesystem::path(VIPER_DATA_DIR) / "ai").ground;
-    const viper::fm::FlightData now = flight.jet(ecs.sim_id(jet)).flight_data(env.atmosphere());
+    const viper::fm::FlightData now = flight.jet(ecs.sim_id(jet))->flight_data(env.atmosphere());
     viper::world::Kinematics motion = ecs.get<viper::world::Kinematics>(jet);
     const sim::Vec3 up = -env.down(motion.ecef);
 
@@ -216,7 +218,7 @@ VIPER_TEST("ai pilot: flies the route in its own computer, and the pilot's keys 
         s.altitude_ft = 20000.0;
     }
     av::Navigation::load(game.world, player, route, 1);
-    ai::Pilots::fly_route(game.world, game.flying.session.environment, jet, route, 1, 0.0);
+    game.flying.pilots.fly_route(game.world, jet, route, 1, 0.0);
     CHECK(game.world.ecs().get<ai::Pilot>(jet).task == ai::Task::Route);
     CHECK(game.world.submit({0, command::kSteerpoint, command::steerpoint::kPrevious, 1.0}));
     game.world.step();
@@ -228,6 +230,83 @@ VIPER_TEST("ai pilot: flies the route in its own computer, and the pilot's keys 
 
     // Without one it holds on as before.
     const sim::Entity other = game.flying.pilots.spawn(game.world, in_the_air());
-    ai::Pilots::fly_route(game.world, game.flying.session.environment, other, {}, 1, 0.0);
+    game.flying.pilots.fly_route(game.world, other, {}, 1, 0.0);
     CHECK(game.world.ecs().get<ai::Pilot>(other).task == ai::Task::Hold);
+}
+
+namespace {
+
+viper::mission::Route northward(double from_lat, double altitude_ft) {
+    viper::mission::Route route(2);
+    route[0].lat_deg = from_lat;
+    route[1].lat_deg = from_lat + 0.5;
+    for (viper::mission::Steerpoint& s : route) {
+        s.lon_deg = -115.0525;
+        s.altitude_ft = altitude_ft;
+    }
+    return route;
+}
+
+}  // namespace
+
+VIPER_TEST("ai pilot: another route takes the place of the one it has flown") {
+    Game game;
+    game.flying.session.flight.populate(game.world, in_the_air());
+    const sim::Entity jet = game.flying.pilots.spawn(game.world, in_the_air());
+    const sim::SimId id = game.world.ecs().sim_id(jet);
+    const ai::Pilot& p = game.world.ecs().get<ai::Pilot>(jet);
+    viper::mission::Route here = northward(36.25, 20000.0);
+    here.pop_back();
+    game.flying.pilots.fly_route(game.world, jet, here, 1, 0.0);
+    game.world.run_until(sim::Tick{90} * sim::kBaseRateHz);
+    CHECK(p.arrived);
+
+    const std::size_t entities = game.world.ecs().alive_count();
+    game.flying.pilots.fly_route(game.world, jet, northward(36.6, 20000.0), 1, 300.0);
+    CHECK(game.world.ecs().alive_count() == entities);
+    CHECK(!p.arrived && p.side == 300.0);
+
+    // And a snapshot on the way there goes on bit for bit.
+    game.world.run_until(sim::Tick{100} * sim::kBaseRateHz + 7);
+    Game other;
+    CHECK(other.flying.session.load_snapshot(other.world, sim::save_snapshot(game.world)).ok);
+    game.world.run_until(sim::Tick{290} * sim::kBaseRateHz);
+    other.world.run_until(sim::Tick{290} * sim::kBaseRateHz);
+    CHECK(other.world.state_hash() == game.world.state_hash());
+    CHECK(av::Navigation::of(game.world, id)->selected == 1);
+}
+
+VIPER_TEST("ai pilot: climbs no faster than its speed allows") {
+    Game game;
+    fl::Spawn spawn = in_the_air();
+    game.flying.session.flight.populate(game.world, spawn);
+    spawn.heading_deg = 0.0;
+    spawn.fuel_fraction = 1.0;
+    spawn.loadout = viper::fm::parse_loadout("-,kestrel,-,tank370,-,tank370,-,kestrel,-")
+                        .value_or(spawn.loadout);
+    const sim::Entity jet = game.flying.pilots.spawn(game.world, spawn);
+    game.flying.pilots.fly_route(game.world, jet, northward(36.5, 50000.0), 1, 0.0);
+    const fl::Flight& flight = game.flying.session.flight;
+    const sim::SimId id = game.world.ecs().sim_id(jet);
+    double slowest = 1e9;
+    while (game.world.tick() < sim::Tick{400} * sim::kBaseRateHz) {
+        game.world.step();
+        slowest = std::min(
+            slowest, flight.jet(id)->flight_data(game.flying.session.environment.atmosphere()).cas);
+    }
+    CHECK(slowest > 190.0 * 1852.0 / 3600.0);
+}
+
+VIPER_TEST("ai pilots: take turns, and only an F-16 has a flight model of one") {
+    Game game;
+    game.flying.session.flight.populate(game.world, in_the_air());
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        const sim::Entity jet = game.flying.pilots.spawn(game.world, in_the_air());
+        game.flying.pilots.fly_route(game.world, jet, northward(36.6, 20000.0), 1, 0.0);
+        CHECK(game.world.ecs().get<ai::Pilot>(jet).turn == i);
+    }
+    const fl::Flight& flight = game.flying.session.flight;
+    CHECK(flight.jet(flight.player()) == &flight.jet());
+    CHECK(flight.jet({}) == nullptr);
+    CHECK(flight.jet({999}) == nullptr);
 }

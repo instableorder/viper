@@ -48,6 +48,7 @@ struct Limits {
     double late =
         10.0;  // s, a leg against the timetable, which knows no corners and no slowing down
     double altitude = 200.0;  // ft, off the line away from the turns
+    double side = 0.0;        // m, how far to the right of the route it flies
     double lowest = 0.0;      // ft above the ground
 };
 
@@ -66,8 +67,8 @@ bool fly(const Options& o, const char* name, const mission::Route& route, std::s
     spawn.heading_deg = table.legs[from].way.course_deg;
     spawn.tas = table.legs[from].speed_kt * kKnots;
     const sim::Entity jet = range.flying.pilots.spawn(range.world, spawn);
-    ai::Pilots::fly_route(range.world, range.flying.session.environment, jet,
-                          mission::with_speeds(route, kBegin), static_cast<int>(from) + 2, 0.0);
+    range.flying.pilots.fly_route(range.world, jet, mission::with_speeds(route, kBegin),
+                                  static_cast<int>(from) + 2, limits.side);
     const sim::SimId id = ecs.sim_id(jet);
     range.log_to(o.acmi.empty() ? "" : o.acmi + "route-" + name + ".acmi");
 
@@ -187,10 +188,12 @@ bool all_routes(const Options& o) {
     const sim::FlatGround plain{570.0};
     bool ok = fly(o, "ranges", ranges, 1, 0.0, plain, {});
     ok &= fly(o, "ranges-wind", ranges, 1, 20.0, plain, {});
-    ok &= fly(o, "sharp",
-              {at(36.0, -115.0, 15000.0), at(36.6, -115.0, 15000.0), at(36.1, -114.63, 15000.0),
-               at(36.1, -114.0, 15000.0)},
-              0, 0.0, plain, {.late = 60.0});
+    const mission::Route sharp{at(36.0, -115.0, 15000.0), at(36.6, -115.0, 15000.0),
+                               at(36.1, -114.63, 15000.0), at(36.1, -114.0, 15000.0)};
+    ok &= fly(o, "sharp", sharp, 0, 0.0, plain, {.late = 60.0});
+    // The third wingman, half a mile to the right of it all.
+    ok &= fly(o, "sharp-right", sharp, 0, 0.0, plain,
+              {.turn_miss = 1.5, .over_miss = 0.6, .late = 60.0, .side = 900.0});
     ok &= fly(o, "close",
               {at(36.0, -115.0, 15000.0), at(36.4, -115.0, 15000.0), at(36.417, -114.964, 15000.0),
                at(36.7, -114.964, 15000.0)},

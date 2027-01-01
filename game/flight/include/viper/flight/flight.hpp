@@ -367,8 +367,8 @@ public:
     // The player's jet: who it is (invalid in a world without one), and its flight model.
     [[nodiscard]] sim::SimId player() const noexcept;
     [[nodiscard]] const fm::F16& jet() const noexcept;
-    // The flight model of the F-16 with this id, the player's or another.
-    [[nodiscard]] const fm::F16& jet(sim::SimId id) const noexcept;
+    // The flight model of the F-16 with this id, the player's or another; null if there is none.
+    [[nodiscard]] const fm::F16* jet(sim::SimId id) const noexcept;
     // The rail-seeker cache (W10b P4) lives on the jet's vehicle, beyond the
     // three display fields JetView carries — its target and axis, which the
     // release hands the round (W10b P4b) and tests read here. A narrow

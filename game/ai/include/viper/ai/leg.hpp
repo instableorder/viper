@@ -10,6 +10,9 @@ struct Place {  // on the ground
     double lon_deg = 0.0;
 };
 
+// At sea level, ECEF.
+[[nodiscard]] sim::Vec3 ecef_of(const Place& place) noexcept;
+
 struct OnLeg {
     double course = 0.0;      // rad true, of the leg where the jet is abeam
     double end_course = 0.0;  // the same at its end

@@ -17,12 +17,6 @@ constexpr double kNothing = 1e-7;    // rad, two feet: too short for a direction
 // Of half a turn; a turn back has no lead that would end on the next leg.
 constexpr double kMostHalf = 1.3;  // rad
 
-// From the middle of the Earth, unit, of a place at sea level.
-sim::Vec3 direction_of(double latitude, double longitude) {
-    return sim::normalized(
-        sim::geo::to_ecef({sim::radians(latitude), sim::radians(longitude), sim::metres(0.0)}));
-}
-
 double course_at(const sim::Vec3& place, const sim::Vec3& pole) {
     const sim::Vec3 ahead = sim::cross(pole, place);
     const sim::Vec3 east = sim::normalized(sim::cross({0.0, 0.0, 1.0}, place));
@@ -32,12 +26,18 @@ double course_at(const sim::Vec3& place, const sim::Vec3& pole) {
 
 }  // namespace
 
+sim::Vec3 ecef_of(const Place& place) noexcept {
+    return sim::geo::to_ecef(
+        {sim::degrees(place.lat_deg), sim::degrees(place.lon_deg), sim::metres(0.0)});
+}
+
 OnLeg on_leg(const sim::Vec3& ecef, const Place& from, const Place& to) noexcept {
-    constexpr double kRadPerDeg = 0.017453292519943295;
+    // Directions from the middle of the Earth, all at sea level.
     const sim::geo::Geodetic g = sim::geo::to_geodetic(ecef);
-    const sim::Vec3 here = direction_of(g.latitude.si(), g.longitude.si());
-    const sim::Vec3 begin = direction_of(from.lat_deg * kRadPerDeg, from.lon_deg * kRadPerDeg);
-    const sim::Vec3 end = direction_of(to.lat_deg * kRadPerDeg, to.lon_deg * kRadPerDeg);
+    const sim::Vec3 here =
+        sim::normalized(sim::geo::to_ecef({g.latitude, g.longitude, sim::metres(0.0)}));
+    const sim::Vec3 begin = sim::normalized(ecef_of(from));
+    const sim::Vec3 end = sim::normalized(ecef_of(to));
     const sim::Vec3 left = sim::cross(begin, end);
     if (sim::norm(left) < kNothing) {
         return {.left = -kRadius, .length = 1.0};  // flown already

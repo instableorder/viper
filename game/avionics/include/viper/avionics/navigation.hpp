@@ -67,7 +67,7 @@ class Navigation {
 public:
     Navigation(sim::World& world, std::function<sim::SimId()> player);
 
-    // Load a route into a vehicle (in a new world), with the steerpoint of this number
+    // Load a route into a vehicle, in place of the one it had, with the steerpoint of this number
     // selected, or the last one if there are fewer. Nothing happens if the route is empty. A leg
     // without a speed gets mission::kUsualSpeed (see mission::with_speeds).
     static void load(sim::World& world, sim::SimId platform, const mission::Route& route,

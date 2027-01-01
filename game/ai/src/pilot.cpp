@@ -28,12 +28,11 @@ constexpr double kRadPerDeg = 0.017453292519943295;
 constexpr double kFoot = 0.3048;           // m
 constexpr double kMile = 1852.0;           // m
 constexpr double kKnot = 1852.0 / 3600.0;  // m/s
-// Each pilot decides at the rate of the Tactical group, but not all on the same tick: a decision
-// over terrain takes ten times as long as flying a tick.
-constexpr std::uint64_t kTurns = 10;
-constexpr sim::RateGroup kGroup = sim::RateGroup::Systems;
-constexpr sim::Tick kGroupTicks = sim::kGroupDivisor[static_cast<std::size_t>(kGroup)];
-constexpr double kThinkSeconds = sim::kTickSeconds * static_cast<double>(kGroupTicks * kTurns);
+// Each pilot decides at the rate of the Tactical group, but on a tick of its own: a decision over
+// terrain takes ten times as long as flying a tick.
+constexpr std::uint32_t kThinkTicks =
+    sim::kGroupDivisor[static_cast<std::size_t>(sim::RateGroup::Tactical)];
+constexpr double kThinkSeconds = sim::kTickSeconds * kThinkTicks;
 
 std::uint64_t fingerprint_of(const std::map<std::string, double>& values) {
     std::uint64_t h = 0xcbf29ce484222325ULL;  // FNV-1a
@@ -57,11 +56,12 @@ struct Flying {
     double track = 0.0;        // rad true, over the ground
     double speed = 0.0;        // m/s, true airspeed
     double calibrated = 0.0;   // m/s, airspeed
+    double most_load = 0.0;    // g it could pull now
     double speeding_up = 0.0;  // m/s^2
 };
 
 Flying flying_of(const world::Kinematics& k, const fm::FlightData& air,
-                 const world::Environment& env) {
+                 const world::Environment& env, const PilotData& d) {
     const sim::geo::Geodetic at = sim::geo::to_geodetic(k.ecef);
     Flying f;
     f.ned = sim::geo::ned_frame(at.latitude, at.longitude);
@@ -69,6 +69,7 @@ Flying flying_of(const world::Kinematics& k, const fm::FlightData& air,
     f.altitude = at.height.si() - env.atmosphere().geoid_undulation;
     f.track = dm::atan2(sim::dot(k.velocity, f.ned.east), sim::dot(k.velocity, f.ned.north));
     f.calibrated = air.cas;
+    f.most_load = d.ground.most_load(air.qbar / (air.mass * fm::kG0));
     const sim::Vec3 through_air = k.velocity - env.wind_ecef(k.ecef);
     f.speed = sim::norm(through_air);
     f.speeding_up = f.speed > 1.0 ? sim::dot(k.acceleration, through_air) / f.speed : 0.0;
@@ -85,6 +86,10 @@ struct Course {
     double slow = 0.0;      // m/s too slow
 };
 
+double level_size(double north, double east) {
+    return std::sqrt(north * north + east * east);
+}
+
 double side_of(double bank) {
     return fm::kG0 * dm::tan(bank);
 }
@@ -97,13 +102,15 @@ double climb_for_ground(const Course& c, const world::Kinematics& k, const Flyin
     constexpr double kStep = 1.0;      // s
     constexpr double kLevelOff = 1.5;  // m/s^2
     double track = now.track;
+    double wanted = c.track;
     const double turn = side_of(d.bank) / ground_speed * kStep;
     sim::Vec3 ecef = k.ecef;
     double least = -1e9;
     const int steps = static_cast<int>(d.keep_look / kStep);
     for (int i = 1; i <= steps; ++i) {
         const double t = kStep * i;
-        track += std::clamp(dm::wrap_pi(c.track - track), -turn, turn);
+        wanted += c.side / ground_speed * kStep;
+        track += std::clamp(dm::wrap_pi(wanted - track), -turn, turn);
         ecef += (now.ned.north * dm::cos(track) + now.ned.east * dm::sin(track)) *
                 (ground_speed * kStep);
         const double missing = d.keep - env.height_above_ground(ecef);
@@ -117,11 +124,18 @@ void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematic
          const Flying& now, const world::Environment& env, const PilotData& d) {
     const double speed = std::max(sim::norm(k.velocity), 1.0);
     const double steepest = dm::sin(c.steepest);
+    // No climb without g to spare, which means speed for its weight, and with still fewer it goes
+    // down to get some. Where the ground is in the way it does not do that, but climb over it
+    // without them it cannot either.
+    const double spare =
+        std::clamp((now.most_load - d.climb_none) / (d.climb_full - d.climb_none), -0.5, 1.0);
+    const double most = steepest * spare * speed;
     const double to_altitude =
         c.climb + climb_to(c.altitude - now.altitude, d.climb_time, d.climb_load);
-    const double climb =
-        std::clamp(std::max(to_altitude, climb_for_ground(c, k, now, speed, env, d)) / speed,
-                   -steepest, steepest);
+    const double over_ground = climb_for_ground(c, k, now, speed, env, d);
+    const double climb = std::clamp(
+        std::max(std::min(to_altitude, most), std::min(over_ground, std::max(most, 0.0))) / speed,
+        -steepest, steepest);
     // turn_towards() turns in proportion to what is missing: a turn that goes on has to aim ahead.
     // And never past abeam: the shortest way to what lies behind is not a level one.
     constexpr double kMostAside = 1.2;  // rad
@@ -182,10 +196,8 @@ double lead(const Pilot& p, const avionics::NavigationState& nav, const OnLeg& a
     }
     const End here = end_of(nav, nav.selected);
     const End next = end_of(nav, nav.selected + 1U);
-    const sim::Vec3 corner =
-        sim::geo::to_ecef({sim::radians(here.place.lat_deg * kRadPerDeg),
-                           sim::radians(here.place.lon_deg * kRadPerDeg), sim::metres(0.0)});
-    const double angle = dm::wrap_pi(on_leg(corner, here.place, next.place).course - at.end_course);
+    const double angle =
+        dm::wrap_pi(on_leg(ecef_of(here.place), here.place, next.place).course - at.end_course);
     const double radius = ground_speed * ground_speed / side_of(d.bank);
     // To the right of the route a right turn comes earlier, a left turn later.
     constexpr double kMostHalf = 1.0;  // rad
@@ -197,14 +209,11 @@ double lead(const Pilot& p, const avionics::NavigationState& nav, const OnLeg& a
 Course circle(const Pilot& p, const avionics::NavigationState& nav, const world::Kinematics& k,
               const Flying& now, double ground_speed, const PilotData& d) {
     const End centre = end_of(nav, nav.selected);
-    const sim::Vec3 middle =
-        sim::geo::to_ecef({sim::radians(centre.place.lat_deg * kRadPerDeg),
-                           sim::radians(centre.place.lon_deg * kRadPerDeg), sim::metres(0.0)});
-    const sim::Vec3 away = k.ecef - middle;
+    const sim::Vec3 away = k.ecef - ecef_of(centre.place);
     const double north = sim::dot(away, now.ned.north);
     const double east = sim::dot(away, now.ned.east);
     const double radius = ground_speed * ground_speed / side_of(d.circle_bank) + p.side;
-    const double too_far = std::hypot(north, east) - radius;
+    const double too_far = level_size(north, east) - radius;
     constexpr double kMostAcross = 1.4;  // rad
     const double inward =
         std::clamp(dm::atan2(too_far, ground_speed * d.route_time), -kMostAcross, kMostAcross);
@@ -217,7 +226,7 @@ Course circle(const Pilot& p, const avionics::NavigationState& nav, const world:
 Course route(Pilot& p, avionics::NavigationState& nav, const world::Kinematics& k,
              const Flying& now, const PilotData& d) {
     const double ground_speed = std::max(
-        std::hypot(sim::dot(k.velocity, now.ned.north), sim::dot(k.velocity, now.ned.east)), 1.0);
+        level_size(sim::dot(k.velocity, now.ned.north), sim::dot(k.velocity, now.ned.east)), 1.0);
     OnLeg at = on_leg(k.ecef, begin_of(p, nav).place, end_of(nav, nav.selected).place);
     while (!p.arrived && at.left <= lead(p, nav, at, ground_speed, d)) {
         if (nav.selected + 1 < nav.count) {
@@ -258,15 +267,17 @@ Course route(Pilot& p, avionics::NavigationState& nav, const world::Kinematics& 
 PilotData PilotData::load(const std::filesystem::path& ai_dir) {
     std::map<std::string, double> c = fm::load_constants(ai_dir / "f16_pilot.csv");
     PilotData d;
-    d.turn_time = fm::constant(c, "hold_turn_time");
-    d.bank = fm::constant(c, "hold_bank") * kRadPerDeg;
-    d.climb_time = fm::constant(c, "hold_climb_time");
-    d.climb_load = fm::constant(c, "hold_climb_load") * fm::kG0;
+    d.turn_time = fm::constant(c, "fly_turn_time");
+    d.bank = fm::constant(c, "fly_bank") * kRadPerDeg;
+    d.climb_time = fm::constant(c, "fly_climb_time");
+    d.climb_load = fm::constant(c, "fly_climb_load") * fm::kG0;
     d.climb_angle = fm::constant(c, "hold_climb_angle") * kRadPerDeg;
-    d.throttle_gain = fm::constant(c, "hold_throttle_gain");
-    d.throttle_integral = fm::constant(c, "hold_throttle_integral");
-    d.throttle_damping = fm::constant(c, "hold_throttle_damping");
+    d.throttle_gain = fm::constant(c, "fly_throttle_gain");
+    d.throttle_integral = fm::constant(c, "fly_throttle_integral");
+    d.throttle_damping = fm::constant(c, "fly_throttle_damping");
     d.slowest = fm::constant(c, "slowest") * kKnot;
+    d.climb_none = fm::constant(c, "climb_none");
+    d.climb_full = fm::constant(c, "climb_full");
     d.keep = fm::constant(c, "keep") * kFoot;
     d.keep_look = fm::constant(c, "keep_look");
     d.route_climb_angle = fm::constant(c, "route_climb_angle") * kRadPerDeg;
@@ -276,7 +287,8 @@ PilotData PilotData::load(const std::filesystem::path& ai_dir) {
     d.route_roll = fm::constant(c, "route_roll");
     d.circle_bank = fm::constant(c, "circle_bank") * kRadPerDeg;
     d.ground = GroundData::load(c, ai_dir / "f16_load.csv");
-    for (std::size_t i = 0; i < d.ground.most_load.y.size(); ++i) {
+    for (std::size_t i = 0; i < d.ground.most_load.x.size(); ++i) {
+        c.emplace("load at " + std::to_string(i), d.ground.most_load.x[i]);
         c.emplace("load " + std::to_string(i), d.ground.most_load.y[i]);
     }
     d.fingerprint = fingerprint_of(c);
@@ -286,7 +298,7 @@ PilotData PilotData::load(const std::filesystem::path& ai_dir) {
 Pilots::Pilots(sim::World& world, flight::Flight& flight, const std::filesystem::path& data_dir)
     : flight_(flight), data_(PilotData::load(data_dir / "ai")) {
     world.ecs().register_component<Pilot>();
-    world.add_system(kGroup, "ai.pilots", [this](sim::World& w) { think(w); });
+    world.add_system(sim::RateGroup::Physics, "ai.pilots", [this](sim::World& w) { think(w); });
     world.on_loaded([this](sim::World& w) {
         w.ecs().each<Pilot>([&](sim::Entity, const Pilot& p) {
             if (p.data != data_.fingerprint) {
@@ -305,11 +317,14 @@ sim::Entity Pilots::spawn(sim::World& world, const flight::Spawn& spawn) {
     }
     const sim::Entity jet = flight_.spawn_ai(world, spawn);
     sim::Ecs& ecs = world.ecs();
+    const world::Environment& env = flight_.environment();
     const Flying now =
         flying_of(ecs.get<world::Kinematics>(jet),
-                  flight_.jet(ecs.sim_id(jet)).flight_data(flight_.environment().atmosphere()),
-                  flight_.environment());
+                  flight_.jet(ecs.sim_id(jet))->flight_data(env.atmosphere()), env, data_);
+    std::uint32_t pilots = 0;
+    ecs.each<Pilot>([&pilots](sim::Entity, const Pilot&) { ++pilots; });
     Pilot p;
+    p.turn = pilots % kThinkTicks;
     p.track = now.track;
     p.altitude = now.altitude;
     p.speed = now.speed;
@@ -319,36 +334,39 @@ sim::Entity Pilots::spawn(sim::World& world, const flight::Spawn& spawn) {
     return jet;
 }
 
-void Pilots::fly_route(sim::World& world, const world::Environment& env, sim::Entity jet,
-                       const mission::Route& route, int number, double side) {
+void Pilots::fly_route(sim::World& world, sim::Entity jet, const mission::Route& route, int number,
+                       double side) const {
     if (route.empty()) {
         return;
     }
     avionics::Navigation::load(world, world.ecs().sim_id(jet), route, number);
     const world::Kinematics& k = world.ecs().get<world::Kinematics>(jet);
-    Pilot& p = world.ecs().get<Pilot>(jet);
     const sim::geo::Geodetic here = sim::geo::to_geodetic(k.ecef);
     const sim::geo::NedFrame ned = sim::geo::ned_frame(here.latitude, here.longitude);
-    const sim::Vec3 right = ned.east * dm::cos(p.track) - ned.north * dm::sin(p.track);
+    const double track = dm::atan2(sim::dot(k.velocity, ned.east), sim::dot(k.velocity, ned.north));
+    const sim::Vec3 right = ned.east * dm::cos(track) - ned.north * dm::sin(track);
     const sim::geo::Geodetic begin = sim::geo::to_geodetic(k.ecef - right * side);
+    Pilot& p = world.ecs().get<Pilot>(jet);
     p.task = Task::Route;
-    p.begin_lat_deg = begin.latitude.si() / kRadPerDeg;
-    p.begin_lon_deg = begin.longitude.si() / kRadPerDeg;
-    p.begin_altitude = here.height.si() - env.atmosphere().geoid_undulation;
+    p.begin_lat_deg = sim::to_degrees(begin.latitude);
+    p.begin_lon_deg = sim::to_degrees(begin.longitude);
+    p.begin_altitude = here.height.si() - flight_.environment().atmosphere().geoid_undulation;
     p.side = side;
+    p.arrived = false;
 }
 
 void Pilots::think(sim::World& world) const {
     const world::Environment& env = flight_.environment();
-    const std::uint64_t turn = world.tick() / kGroupTicks;
+    const auto turn = static_cast<std::uint32_t>(world.tick() % kThinkTicks);
     world.ecs().each<Pilot, flight::Manoeuvre, world::Kinematics>(
         [&](sim::Entity e, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k) {
             const sim::SimId id = world.ecs().sim_id(e);
-            if ((id.value + turn) % kTurns != 0) {
+            const fm::F16* const jet = flight_.jet(id);
+            if (p.turn != turn || jet == nullptr) {
                 return;
             }
-            const fm::FlightData air = flight_.jet(id).flight_data(env.atmosphere());
-            const Flying now = flying_of(k, air, env);
+            const fm::FlightData air = jet->flight_data(env.atmosphere());
+            const Flying now = flying_of(k, air, env, data_);
             avionics::NavigationState* const nav =
                 p.task == Task::Route ? avionics::Navigation::of(world, id) : nullptr;
             fly(nav != nullptr ? route(p, *nav, k, now, data_) : hold(p, now, data_), p, m, k, now,

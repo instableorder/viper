@@ -160,7 +160,7 @@ bool dives(const Options& o, const char* name, const sim::Ground& ground, double
                 m.load = p.load;
             }
             const fm::FlightData air =
-                range.flying.session.flight.jet(ecs.sim_id(p.jet)).flight_data(env.atmosphere());
+                range.flying.session.flight.jet(ecs.sim_id(p.jet))->flight_data(env.atmosphere());
             const bool before = p.recovering;
             p.recovering = ai::keep_clear(p.recovering, m, k, air, env, rule);
             if (p.recovering && !before) {
