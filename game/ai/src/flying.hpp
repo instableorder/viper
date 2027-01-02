@@ -73,8 +73,8 @@ void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematic
 
 // Task::Follow (formation.cpp): first a look at the lead, once for each decision.
 void look_at_lead(Following& f, const Contact& lead, const FollowData& d);
-void follow(const Following& f, const Contact& lead, Pilot& p, flight::Manoeuvre& m,
-            const world::Kinematics& k, const Flying& now, const world::Environment& env,
-            const PilotData& data);
+void follow(const Following& f, const Contact& lead, int lead_number, Pilot& p,
+            flight::Manoeuvre& m, const world::Kinematics& k, const Flying& now,
+            const world::Environment& env, const PilotData& data);
 
 }  // namespace viper::ai

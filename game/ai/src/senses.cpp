@@ -1,5 +1,6 @@
 #include "senses.hpp"
 
+#include <viper/avionics/navigation.hpp>
 #include <viper/core/dmath.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/fm/table.hpp>
@@ -173,15 +174,43 @@ std::optional<Contact> sense(const sim::Ecs& ecs, sim::Entity jet, sim::Entity o
     }
     const bool stands = sim::norm(c.motion.velocity) < kStanding && on_ground(env, c.motion.ecef);
     c.out = stands || (seen && !lives);
-    if (friendly && lives) {
-        if (ecs.has<Pilot>(other)) {
-            c.lands = ecs.get<Pilot>(other).task == Task::Land;
-            c.number = ecs.get<Pilot>(other).number;
-        } else if (ecs.has<flight::PilotControls>(other)) {
-            c.gear_down = ecs.get<flight::PilotControls>(other).gear_down;
-        }
-    }
     return c;
+}
+
+// What somebody would say now.
+Said words_of(sim::World& world, sim::Entity speaker) {
+    const sim::Ecs& ecs = world.ecs();
+    Said said;
+    bool leads = true;
+    if (ecs.has<Pilot>(speaker)) {
+        const Pilot& p = ecs.get<Pilot>(speaker);
+        said.number = p.number;
+        said.lands = p.task == Task::Land;
+        leads = p.task == Task::Route;
+    } else if (ecs.has<flight::PilotControls>(speaker)) {
+        said.gear_down = ecs.get<flight::PilotControls>(speaker).gear_down;
+    }
+    const avionics::NavigationState* const nav =
+        avionics::Navigation::of(world, ecs.sim_id(speaker));
+    if (leads && nav != nullptr && nav->count > 0) {
+        said.steerpoint = nav->selected + 1;
+        said.place = {nav->lat_deg[nav->selected], nav->lon_deg[nav->selected]};
+    }
+    return said;
+}
+
+void listen(sim::World& world, sim::Entity jet, sim::Entity other, Senses& senses) {
+    const sim::Ecs& ecs = world.ecs();
+    const sim::SimId from = ecs.sim_id(other);
+    if (dead(ecs, other) || first_of_flight(ecs, ecs.sim_id(jet)) != first_of_flight(ecs, from)) {
+        return;
+    }
+    // Where they were heard before, else the place of whom one has not heard for the longest time.
+    auto heard = std::ranges::find(senses.heard, from, &Heard::from);
+    if (heard == senses.heard.end()) {
+        heard = std::ranges::min_element(senses.heard, {}, &Heard::tick);
+    }
+    *heard = {.from = from, .tick = world.tick(), .said = words_of(world, other)};
 }
 
 // Those who wait to land and come before this one.
@@ -237,6 +266,11 @@ const Contact* Known::find(sim::SimId who) const noexcept {
     return it != aircraft.end() ? &*it : nullptr;
 }
 
+const Said* Known::said_by(sim::SimId who) const noexcept {
+    const auto it = std::ranges::find(flight, who, &Heard::from);
+    return it != flight.end() ? &it->said : nullptr;
+}
+
 SensesData SensesData::load(const std::map<std::string, double>& pilot) {
     const auto get = [&pilot](const char* key) { return fm::constant(pilot, key); };
     SensesData d;
@@ -288,11 +322,13 @@ Known look_around(sim::World& world, sim::Entity jet, const world::Environment& 
 
     Known known;
     for (const sim::Entity other : others) {
+        listen(world, jet, other, senses);
         if (const std::optional<Contact> c =
                 sense(ecs, jet, other, senses, tracks, daylight, env, d.senses)) {
             known.aircraft.push_back(*c);
         }
     }
+    known.flight = senses.heard;
     if (field != nullptr) {
         ask_tower(known, ecs, jet, *field, d);
     }

@@ -5,7 +5,9 @@
 #include <viper/ai/pilot.hpp>
 #include <viper/ai/radio.hpp>
 #include <viper/ai/senses.hpp>
+#include <viper/avionics/navigation.hpp>
 #include <viper/fight/flight_world.hpp>
+#include <viper/mission/route.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/snapshot.hpp>
@@ -15,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -190,6 +193,50 @@ VIPER_TEST("senses: a wingman who loses the lead says so, hears where he is, and
     game.wall.stands = false;
     game.run(3.0);
     CHECK(!f.blind && words(game) == (std::vector{ai::Word::Blind, ai::Word::Visual}));
+}
+
+VIPER_TEST(
+    "implied radio: the flight hears where the lead goes, also behind a mountain, and no one "
+    "else") {
+    Game game;
+    sim::Ecs& ecs = game.world.ecs();
+    viper::mission::Route route(4);
+    for (std::size_t i = 0; i < route.size(); ++i) {
+        route[i].lat_deg = 36.3 + 0.3 * static_cast<double>(i);
+        route[i].lon_deg = kLon;
+        route[i].altitude_ft = 20'000.0;
+    }
+    viper::mission::Route other_route = route;
+    other_route[3].lon_deg = kLon + 1.0;
+    const auto spawn = [&](double north) {
+        return game.flying.pilots.spawn(game.world, Game::at(north, -400.0));
+    };
+    const sim::Entity lead = game.flying.pilots.spawn(game.world, Game::at(0.0, 400.0));
+    game.flying.pilots.fly_route(game.world, lead, route, 4, 0.0);
+    const sim::Entity same = spawn(-900.0);
+    ai::Pilots::give_route(game.world, same, route, 1);
+    const sim::Entity another = spawn(-1800.0);
+    ai::Pilots::give_route(game.world, another, other_route, 1);
+    const sim::Entity stranger = spawn(-2700.0);
+    int number = 2;
+    for (const sim::Entity jet : {same, another}) {
+        game.flying.pilots.follow(game.world, jet, ecs.sim_id(lead), {.back = 900.0}, number++);
+    }
+    game.run(1.0);
+    const auto heard = [&](sim::Entity jet) {
+        const ai::HeardOfFlight& all = ecs.get<ai::Senses>(jet).heard;
+        return std::ranges::find(all, ecs.sim_id(lead), &ai::Heard::from) != all.end();
+    };
+    CHECK(heard(same) && heard(another) && !heard(stranger));
+
+    // Nobody sees the lead die. His last word counts, if one has the steerpoint.
+    ecs.get<viper::world::Health>(lead).dead = 1;
+    game.run(13.0);
+    const auto next = [&](sim::Entity jet) {
+        return viper::avionics::Navigation::of(game.world, ecs.sim_id(jet))->selected + 1;
+    };
+    CHECK(ecs.get<ai::Pilot>(same).task == ai::Task::Route && next(same) == 4);
+    CHECK(ecs.get<ai::Pilot>(another).task == ai::Task::Route && next(another) == 1);
 }
 
 VIPER_TEST("radio: calls as text, and only the last ones are kept") {
