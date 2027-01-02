@@ -369,6 +369,8 @@ viper_target(viper_ai_bench)
 foreach(part load dives manoeuvres calm routes formations cost)
   add_test(NAME ai_bench_${part} COMMAND viper_ai_bench --only ${part})
 endforeach()
+# It measures time, which others would take from it.
+set_tests_properties(ai_bench_cost PROPERTIES RUN_SERIAL TRUE)
 
 # The cockpit sound rendered offline (plan B): the scripted demo, and a short
 # flight world run with its sound written to a WAV file.

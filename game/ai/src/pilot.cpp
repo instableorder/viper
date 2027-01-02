@@ -86,7 +86,8 @@ void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematic
     m.load = lift.load;
     m.upright = true;
 
-    set_throttle(m, p, c.slow, now.speeding_up, d);
+    constexpr double kBrakeAt = 15.0;  // m/s
+    set_throttle(m, p, c.slow, now.speeding_up, kBrakeAt, d);
 }
 
 Course hold(const Pilot& p, const Flying& now, const PilotData& d) {
@@ -283,6 +284,7 @@ PilotData PilotData::load(const std::filesystem::path& ai_dir) {
     f.reaction = fm::constant(c, "follow_reaction");
     f.time = fm::constant(c, "follow_time");
     f.brake = fm::constant(c, "follow_brake") * fm::kG0;
+    f.brake_at = fm::constant(c, "follow_brake_at") * kKnot;
     f.turn = fm::constant(c, "follow_turn") * fm::kG0;
     f.closure = fm::constant(c, "follow_closure") * kKnot;
     f.match = fm::constant(c, "follow_match");

@@ -85,7 +85,8 @@ struct Figure {
 
 void figures(Reports& reports, const Options& o, const ai::Formation& wedge, bool heavy) {
     constexpr double kBegins = 20.0;  // s
-    constexpr double kAfter = 70.0;   // s
+    // Number 4 follows one who follows.
+    constexpr double kScaleOf4 = 1.6;
     constexpr double kSpeed = 220.0;  // m/s
     const auto turn = [](double bank) {
         return [bank](double, Lead& l, flight::Manoeuvre& m, const world::Kinematics& k) {
@@ -110,7 +111,8 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
          }},
         {"4 g, 30 s", true, 50.0, 6600.0, 55.0, turn(75.5)},
         {"6 g, 10 s", true, 30.0, 7600.0, 69.0, turn(80.4)},
-        {"loop", true, 50.0, 19000.0, 1e9,
+        // How far away they are after loops is chance; they have to come back.
+        {"loop", true, 50.0, 30000.0, 170.0,
          [](double, Lead&, flight::Manoeuvre& m, const world::Kinematics& k) {
              const Frame now = frame_of(k);
              const sim::Vec3 top = sim::rotate(k.attitude, {0.0, 0.0, -1.0});
@@ -171,7 +173,9 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
             const ai::FormationData data = ai::PilotData::load(o.data / "ai").formation;
             Lead script;
             script.throttle = ecs.get<flight::Manoeuvre>(lead).throttle;
-            const double end = figure.ends + kAfter;
+            // Long enough for number 4 to be late.
+            const double after = kScaleOf4 * figure.back + 10.0;
+            const double end = figure.ends + after;
             for (sim::Tick t = 0; sim::seconds(t) < end; ++t) {
                 const double now = sim::seconds(t);
                 const world::Kinematics& k = ecs.get<world::Kinematics>(lead);
@@ -218,12 +222,12 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
                 const Row& r = rows[i];
                 const std::string who =
                     std::string(figure.name) + ", number " + std::to_string(i + 2);
-                const double scale = i == 2 ? 1.6 : 1.0;  // number 4 follows one who follows
+                const double scale = i == 2 ? kScaleOf4 : 1.0;
                 report.check(r.farthest / kFeet < scale * figure.farther,
                              who + " stays with the lead");
                 report.check(r.back < scale * figure.back, who + " is back in time");
                 report.check(r.nearest / kFeet > 300.0, who + " stays clear of the lead");
-                report.check(r.back > kAfter - 15.0 || r.twitch < 1.0, who + " does not twitch");
+                report.check(r.back > after - 15.0 || r.twitch < 1.0, who + " does not twitch");
                 report.check(r.alpha < kStalled, who + " does not stall");
             }
             return report;
@@ -241,7 +245,8 @@ void rejoins(Reports& reports, const Options& o, const ai::Formation& wedge) {
                                            {-9000.0, 0.0, -500.0},
                                            {0.0, -6000.0, 500.0}}};
     reports.push_back(std::async(std::launch::deferred, [] {
-        return Report{"rejoin: s until in place, nearest to the lead, ft\n"};
+        return Report{
+            "rejoin: s until in place, nearest to the lead, ft, and how far past the place, ft\n"};
     }));
     for (const double bank : {0.0, 30.0}) {
         for (const From& from : kStarts) {
@@ -264,6 +269,8 @@ void rejoins(Reports& reports, const Options& o, const ai::Formation& wedge) {
                 Lead script;
                 double since = 0.0;
                 double nearest = 1e9;
+                double past = 0.0;
+                bool was_behind = false;
                 constexpr double kEnd = 220.0;
                 for (sim::Tick t = 0; sim::seconds(t) < kEnd; ++t) {
                     const world::Kinematics& k = ecs.get<world::Kinematics>(lead);
@@ -274,17 +281,24 @@ void rejoins(Reports& reports, const Options& o, const ai::Formation& wedge) {
                     nearest = std::min(nearest, sim::norm(w.ecef - k.ecef));
                     const ai::Motion place = ai::place_of({k.ecef, k.velocity, k.acceleration},
                                                           wedge[0].slot, frame_of(k).up, data);
-                    if (sim::norm(place.ecef - w.ecef) > 100.0) {
+                    // Ahead of the place, once they have been behind it and close.
+                    const sim::Vec3 off = w.ecef - place.ecef;
+                    const double ahead = sim::dot(off, frame_of(k).path);
+                    was_behind = was_behind || (ahead < 0.0 && sim::norm(off) < 1000.0);
+                    past = was_behind ? std::max(past, ahead) : 0.0;
+                    if (sim::norm(off) > 100.0) {
                         since = sim::seconds(t);
                     }
                     range.step();
                 }
-                Report report{
-                    std::format("  {:5.0f} back {:5.0f} right {:5.0f} below, lead banks {:2.0f}: "
-                                "{:4.0f} s {:6.0f}\n",
-                                from.back, from.right, from.below, bank, since, nearest / kFeet)};
+                Report report{std::format(
+                    "  {:5.0f} back {:5.0f} right {:5.0f} below, lead banks {:2.0f}: "
+                    "{:4.0f} s {:6.0f} {:5.0f}\n",
+                    from.back, from.right, from.below, bank, since, nearest / kFeet, past / kFeet)};
                 report.check(since < 200.0, "is there in time");
                 report.check(nearest / kFeet > 500.0, "does not come close on the way");
+                report.check(was_behind, "comes to the place from behind");
+                report.check(past / kFeet < 50.0, "does not shoot past the place");
                 return report;
             }));
         }

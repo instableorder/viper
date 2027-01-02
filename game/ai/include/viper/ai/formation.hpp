@@ -81,6 +81,7 @@ struct FormationData {        // data/ai/f16_pilot.csv, the keys that begin with
     double reaction = 0.0;    // s, by which a pilot sees the lead late
     double time = 0.0;        // s, time constant of the last part of the way to the place
     double brake = 0.0;       // m/s^2, to lose closure along the path
+    double brake_at = 0.0;    // m/s too fast on the way to the place: speed brake
     double turn = 0.0;        // m/s^2, the same across it
     double closure = 0.0;     // m/s, the most
     double match = 0.0;       // s, to get the velocity wanted

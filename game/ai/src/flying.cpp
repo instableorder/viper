@@ -55,12 +55,11 @@ double climb_for_ground(double wanted, double side, const world::Kinematics& k, 
     return least;
 }
 
-void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_up,
+void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_up, double brake_at,
                   const PilotData& d) {
     // Out when much too fast, in again when nearly done.
-    constexpr double kBrakeOut = 15.0;  // m/s too fast
-    constexpr double kBrakeIn = 3.0;
-    m.speed_brake = -slow > (m.speed_brake ? kBrakeIn : kBrakeOut);
+    constexpr double kBrakeIn = 0.2;  // of brake_at
+    m.speed_brake = -slow > (m.speed_brake ? kBrakeIn * brake_at : brake_at);
     const double throttle =
         p.held_throttle + slow * d.throttle_gain - speeding_up * d.throttle_damping;
     m.throttle = std::clamp(throttle, 0.0, 1.0);

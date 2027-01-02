@@ -219,8 +219,11 @@ void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kin
     const double by_air = (data.slowest - now.calibrated) / std::max(now.calibrated, 1.0);
     const double by_load = std::sqrt(d.reserve / std::max(now.most_load, 0.5)) - 1.0;
     const double too_slow = now.speed * (lead_load < kCalm ? by_air : std::max(by_air, by_load));
+    // With one who turns hard it needs every knot, whatever it costs in closure.
+    constexpr double kBrakeLate = 15.0;  // m/s
     set_throttle(m, p, std::max(along - speed, too_slow),
-                 now.speeding_up - sim::dot(place.acceleration, path) * (1.0 - far), data);
+                 now.speeding_up - sim::dot(place.acceleration, path) * (1.0 - far),
+                 lead_load < kCalm ? d.brake_at : kBrakeLate, data);
     constexpr double kFaster = 8.0;      // m/s faster than the lead is enough in place
     constexpr double kFasterFar = 30.0;  // and this on the way there
     if (lead_load > d.burner && speed < lead_speed + (distance > kInPlace ? kFasterFar : kFaster)) {

@@ -50,8 +50,8 @@ struct Flying {
                                       const world::Environment& env, const PilotData& d);
 
 // Throttle and speed brake for a jet `slow` m/s too slow that speeds up by `speeding_up` m/s^2 more
-// than it should.
-void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_up,
+// than it should. The brake comes out when it is `brake_at` m/s too fast.
+void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_up, double brake_at,
                   const PilotData& d);
 
 // Task::Follow (formation.cpp): a look at the lead, once for each decision, and what to do then.
