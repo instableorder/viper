@@ -366,6 +366,7 @@ add_executable(viper_ai_bench ai/ai_bench.cpp ai/dives.cpp ai/formations.cpp ai/
 target_link_libraries(viper_ai_bench PRIVATE viper::terrain viper::fight viper::ai viper::flight viper::sim)
 target_compile_definitions(viper_ai_bench PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 viper_target(viper_ai_bench)
+# The parts of kParts in ai_bench.cpp: one that is missing here is not tested.
 foreach(part load dives manoeuvres calm routes formations cost)
   add_test(NAME ai_bench_${part} COMMAND viper_ai_bench --only ${part})
 endforeach()

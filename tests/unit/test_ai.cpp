@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 namespace ai = viper::ai;
@@ -346,20 +347,33 @@ VIPER_TEST(
     CHECK(near(sim::dot(ai::place_of(lead, slot, kUp, d).ecef, kUp), -800.0));
 }
 
-VIPER_TEST("formation: the file says who flies where, and mistakes in it are refused") {
+VIPER_TEST("formation: the file says who flies where") {
     const std::filesystem::path file =
         std::filesystem::path(VIPER_DATA_DIR) / "ai" / "formations.csv";
     const ai::Formation wedge = ai::load_formation(file, "wedge");
     CHECK(wedge[0].follows == 1 && wedge[1].follows == 1 && wedge[2].follows == 3);
     CHECK(wedge[0].slot.right < 0.0 && wedge[1].slot.right > 0.0);
     CHECK(near(ai::from_first(wedge, 4).right, 2.0 * wedge[1].slot.right));
-    bool refused = false;
-    try {
-        (void)ai::load_formation(file, "no such");
-    } catch (const std::runtime_error&) {
-        refused = true;
-    }
-    CHECK(refused);
+}
+
+VIPER_TEST(
+    "formation: a file without the formation, a number, or a lead before the number is refused") {
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() / "viper_test_formations.csv";
+    const auto refused = [&file](const char* rows) {
+        std::ofstream{file} << "formation,number,follows,back,right,below\n" << rows;
+        try {
+            (void)ai::load_formation(file, "trail");
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(!refused("trail,2,1,100,0,0\ntrail,3,2,100,0,0\ntrail,4,3,100,0,0\n"));
+    CHECK(refused("wedge,2,1,100,0,0\nwedge,3,2,100,0,0\nwedge,4,3,100,0,0\n"));
+    CHECK(refused("trail,2,1,100,0,0\ntrail,3,2,100,0,0\n"));
+    CHECK(refused("trail,2,1,100,0,0\ntrail,3,4,100,0,0\ntrail,4,3,100,0,0\n"));
+    std::filesystem::remove(file);
 }
 
 VIPER_TEST(

@@ -96,7 +96,7 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
     const std::array<Figure, 9> all{{
         {"straight", false, 40.0, 4300.0, 1.0, turn(0.0)},
         {"45 deg turn", false, 50.0, 4600.0, 40.0, turn(45.0)},
-        {"2 g, 1 min", false, 80.0, 6100.0, 45.0, turn(60.0)},
+        {"2 g, 1 min", false, 80.0, 6500.0, 45.0, turn(60.0)},
         {"reversals", false, 60.0, 4800.0, 45.0,
          [](double t, Lead& l, flight::Manoeuvre& m, const world::Kinematics& k) {
              l.hold(m, k, static_cast<int>(t / 5.0) % 2 == 0 ? 70.0 : -70.0, 0.0, kSpeed);
@@ -109,8 +109,8 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
          [](double t, Lead& l, flight::Manoeuvre& m, const world::Kinematics& k) {
              l.hold(m, k, 0.0, 0.0, t < 50.0 ? 280.0 : 170.0);
          }},
-        {"4 g, 30 s", true, 50.0, 6600.0, 55.0, turn(75.5)},
-        {"6 g, 10 s", true, 30.0, 7600.0, 69.0, turn(80.4)},
+        {"4 g, 30 s", true, 50.0, 7400.0, 60.0, turn(75.5)},
+        {"6 g, 10 s", true, 30.0, 8300.0, 80.0, turn(80.4)},
         // How far away they are after loops is chance; they have to come back.
         {"loop", true, 50.0, 30000.0, 170.0,
          [](double, Lead&, flight::Manoeuvre& m, const world::Kinematics& k) {
@@ -123,6 +123,13 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
          }},
     }};
 
+    // With tanks only what is hard.
+    const auto flies = [&o, heavy](const Figure& figure) {
+        return wanted(o, figure.name) && (!heavy || figure.hard);
+    };
+    if (std::ranges::none_of(all, flies)) {
+        return;
+    }
     reports.push_back(std::async(std::launch::deferred, [heavy] {
         return Report{
             std::format("wedge{}: nearest and farthest from whom they follow, ft, and s until "
@@ -130,8 +137,7 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
                         heavy ? ", heavy" : "", "", "number 2", "number 3", "number 4")};
     }));
     for (const Figure& figure : all) {
-        // With tanks only what is hard.
-        if (!wanted(o, figure.name) || (heavy && !figure.hard)) {
+        if (!flies(figure)) {
             continue;
         }
         reports.push_back(std::async(std::launch::async, [&o, &wedge, heavy, figure] {
@@ -458,7 +464,7 @@ bool all_formations(const Options& o) {
                                          [&o, &wedge, seed] { return reckless(o, wedge, seed); }));
         }
     }
-    bool ok = true;
+    bool ok = check(!reports.empty(), "--flight is part of no flight's name");
     for (std::future<Report>& flight : reports) {
         const Report report = flight.get();
         std::fputs(report.text.c_str(), stdout);

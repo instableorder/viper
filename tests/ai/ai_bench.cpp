@@ -320,9 +320,9 @@ int main(int argc, char** argv) {
         } else if (a == "--measure") {
             measure = true;
         } else {
-            std::fprintf(
-                stderr,
-                "usage: viper_ai_bench [--data DIR] [--acmi PREFIX] [--only PART] [--measure]\n");
+            std::fprintf(stderr,
+                         "usage: viper_ai_bench [--data DIR] [--acmi PREFIX] [--only PART] "
+                         "[--flight NAME] [--measure]\n");
             return 2;
         }
     }
@@ -333,6 +333,7 @@ int main(int argc, char** argv) {
         std::string_view name;
         bool (*run)(const Options&);
     };
+    // tests/CMakeLists.txt has the same list.
     constexpr std::array<Part, 7> kParts{{
         {"load", load_table},
         {"dives", all_dives},
@@ -347,15 +348,16 @@ int main(int argc, char** argv) {
         {"cost", cost},
     }};
     bool ok = true;
+    std::string names;
     bool any = false;
     for (const Part& part : kParts) {
+        names += std::string(" ") + std::string(part.name);
         if (only.empty() || only == part.name) {
             ok &= part.run(o);
             any = true;
         }
     }
-    ok &=
-        check(any, "--only needs a part: load, dives, manoeuvres, calm, routes, formations, cost");
+    ok &= check(any, "--only needs one of:" + names);
     std::printf(ok ? "ai bench: all checks passed\n" : "ai bench: FAILED\n");
     return ok ? 0 : 1;
 }
