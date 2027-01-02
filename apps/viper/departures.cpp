@@ -6,6 +6,7 @@
 #include <viper/mission/timetable.hpp>
 #include <viper/sim/sun.hpp>
 #include <viper/sim/units.hpp>
+#include <viper/world/runway.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -174,16 +175,17 @@ void begin_in_the_air(fight::Start& start, const AirStart& place,
     start.spawn.tas = knots * kKnot;
 }
 
-// FAA: threshold 36-13.601667N 115-02.808167W, far end 36-14.854833N 115-01.450000W.
 void begin_on_the_runway(fight::Start& start, const terrain::EnvironmentService* ground) {
-    constexpr double kLat0 = 36.0 + 13.601667 / 60.0, kLon0 = -(115.0 + 2.808167 / 60.0);
-    constexpr double kLat1 = 36.0 + 14.854833 / 60.0, kLon1 = -(115.0 + 1.450000 / 60.0);
-    const double north = (kLat1 - kLat0) * 111'000.0;
-    const double east = (kLon1 - kLon0) * 111'000.0 * std::cos(kLat0 * kDegree);
+    constexpr world::Runway kRunway = world::kNellis03L;
+    const double north = (kRunway.end_lat_deg - kRunway.lat_deg) * 111'000.0;
+    const double east =
+        (kRunway.end_lon_deg - kRunway.lon_deg) * 111'000.0 * std::cos(kRunway.lat_deg * kDegree);
     const double length = std::hypot(north, east);
     start.spawn.heading_deg = std::atan2(east, north) / kDegree;
-    start.spawn.lat_deg = kLat0 + (kLat1 - kLat0) * 100.0 / length;
-    start.spawn.lon_deg = kLon0 + (kLon1 - kLon0) * 100.0 / length;
+    start.spawn.lat_deg =
+        kRunway.lat_deg + (kRunway.end_lat_deg - kRunway.lat_deg) * 100.0 / length;
+    start.spawn.lon_deg =
+        kRunway.lon_deg + (kRunway.end_lon_deg - kRunway.lon_deg) * 100.0 / length;
     if (ground != nullptr) {
         start.spawn.elevation =
             ground->height(sim::degrees(start.spawn.lat_deg), sim::degrees(start.spawn.lon_deg));

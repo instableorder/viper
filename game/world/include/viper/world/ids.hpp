@@ -25,6 +25,7 @@ inline constexpr sim::ComponentId kDesignation = 27;
 inline constexpr sim::ComponentId kHealth = 28;
 inline constexpr sim::ComponentId kClock = 29;
 inline constexpr sim::ComponentId kDecoy = 30;
+inline constexpr sim::ComponentId kRunway = 31;
 // weapons 32-39
 inline constexpr sim::ComponentId kMunitionBody = 32;
 inline constexpr sim::ComponentId kMunitionGuidance = 33;
