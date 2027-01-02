@@ -47,7 +47,7 @@ void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start,
         spawn.lon_deg = place.longitude.si() / kRadPerDeg;
         spawn.altitude -= from_lead.below;
         const sim::Entity jet = flying.pilots.spawn(world, spawn);
-        // The route is for when there is nobody to follow any more.
+        // For when there is nobody left to follow.
         flying.pilots.fly_route(world, jet, route, start.steerpoint.value_or(1), from_lead.right);
         const ai::Member& member = formation[static_cast<std::size_t>(number - 2)];
         flying.pilots.follow(world, jet, flight[static_cast<std::size_t>(member.follows - 1)],

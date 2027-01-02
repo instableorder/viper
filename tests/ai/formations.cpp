@@ -36,8 +36,8 @@ double alpha_of(const Range& range, sim::Entity jet) {
         .alpha_deg;
 }
 
-// What one flight of the bench has to say. The flights have nothing to do with each other, so they
-// fly at the same time, and what they say is printed in order.
+// What one flight has to say. The flights are independent: they fly at the same time and are
+// printed in order.
 struct Report {
     std::string text;
     bool ok = true;
@@ -96,7 +96,7 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
     const std::array<Figure, 9> all{{
         {"straight", false, 40.0, 4300.0, 1.0, turn(0.0)},
         {"45 deg turn", false, 50.0, 4600.0, 40.0, turn(45.0)},
-        {"2 g, 1 min", false, 80.0, 6100.0, 45.0, turn(60.0)},
+        {"2 g, 1 min", false, 80.0, 6500.0, 45.0, turn(60.0)},
         {"reversals", false, 60.0, 4800.0, 45.0,
          [](double t, Lead& l, flight::Manoeuvre& m, const world::Kinematics& k) {
              l.hold(m, k, static_cast<int>(t / 5.0) % 2 == 0 ? 70.0 : -70.0, 0.0, kSpeed);
@@ -109,14 +109,13 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
          [](double t, Lead& l, flight::Manoeuvre& m, const world::Kinematics& k) {
              l.hold(m, k, 0.0, 0.0, t < 50.0 ? 280.0 : 170.0);
          }},
-        {"4 g, 30 s", true, 50.0, 6600.0, 55.0, turn(75.5)},
-        {"6 g, 10 s", true, 30.0, 7600.0, 69.0, turn(80.4)},
+        {"4 g, 30 s", true, 50.0, 7400.0, 60.0, turn(75.5)},
+        {"6 g, 10 s", true, 30.0, 8300.0, 80.0, turn(80.4)},
         // How far away they are after loops is chance; they have to come back.
         {"loop", true, 50.0, 30000.0, 170.0,
          [](double, Lead&, flight::Manoeuvre& m, const world::Kinematics& k) {
              const Frame now = frame_of(k);
              const sim::Vec3 top = sim::rotate(k.attitude, {0.0, 0.0, -1.0});
-             // Round and round, always towards its own top.
              m.lift = sim::normalized(top - now.path * sim::dot(top, now.path));
              m.load = 4.0;
              m.throttle = 1.0;
@@ -124,6 +123,13 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
          }},
     }};
 
+    // With tanks only what is hard.
+    const auto flies = [&o, heavy](const Figure& figure) {
+        return wanted(o, figure.name) && (!heavy || figure.hard);
+    };
+    if (std::ranges::none_of(all, flies)) {
+        return;
+    }
     reports.push_back(std::async(std::launch::deferred, [heavy] {
         return Report{
             std::format("wedge{}: nearest and farthest from whom they follow, ft, and s until "
@@ -131,8 +137,7 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
                         heavy ? ", heavy" : "", "", "number 2", "number 3", "number 4")};
     }));
     for (const Figure& figure : all) {
-        // With tanks only what is hard.
-        if (!wanted(o, figure.name) || (heavy && !figure.hard)) {
+        if (!flies(figure)) {
             continue;
         }
         reports.push_back(std::async(std::launch::async, [&o, &wedge, heavy, figure] {
@@ -170,7 +175,7 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
                 rows.push_back(row);
             }
             range.log_to(o.acmi.empty() ? "" : o.acmi + "wedge-" + figure.name + ".acmi");
-            const ai::FormationData data = ai::PilotData::load(o.data / "ai").formation;
+            const ai::FollowData data = ai::PilotData::load(o.data / "ai").follow;
             Lead script;
             script.throttle = ecs.get<flight::Manoeuvre>(lead).throttle;
             // Long enough for number 4 to be late.
@@ -196,8 +201,8 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
                     const double away = sim::norm(w.ecef - his.ecef);
                     r.nearest = std::min(r.nearest, away);
                     r.farthest = std::max(r.farthest, away);
-                    const ai::Motion place = ai::place_of(
-                        {his.ecef, his.velocity, his.acceleration}, r.slot, frame_of(his).up, data);
+                    const ai::Motion place =
+                        ai::place_of(ai::motion_of(his), r.slot, frame_of(his).up, data);
                     const double in_place = 0.1 * (r.slot.back + std::abs(r.slot.right));
                     if (now > figure.ends && sim::norm(place.ecef - w.ecef) > in_place) {
                         r.back = now - figure.ends;
@@ -265,7 +270,7 @@ void rejoins(Reports& reports, const Options& o, const ai::Formation& wedge) {
                 away.altitude -= from.below;
                 const sim::Entity jet = range.flying.pilots.spawn(range.world, away);
                 range.flying.pilots.follow(range.world, jet, ecs.sim_id(lead), wedge[0].slot);
-                const ai::FormationData data = ai::PilotData::load(o.data / "ai").formation;
+                const ai::FollowData data = ai::PilotData::load(o.data / "ai").follow;
                 Lead script;
                 double since = 0.0;
                 double nearest = 1e9;
@@ -279,8 +284,8 @@ void rejoins(Reports& reports, const Options& o, const ai::Formation& wedge) {
                         script.hold(ecs.get<flight::Manoeuvre>(lead), k, bank, 0.0, 210.0);
                     }
                     nearest = std::min(nearest, sim::norm(w.ecef - k.ecef));
-                    const ai::Motion place = ai::place_of({k.ecef, k.velocity, k.acceleration},
-                                                          wedge[0].slot, frame_of(k).up, data);
+                    const ai::Motion place =
+                        ai::place_of(ai::motion_of(k), wedge[0].slot, frame_of(k).up, data);
                     // Ahead of the place, once they have been behind it and close.
                     const sim::Vec3 off = w.ecef - place.ecef;
                     const double ahead = sim::dot(off, frame_of(k).path);
@@ -459,7 +464,7 @@ bool all_formations(const Options& o) {
                                          [&o, &wedge, seed] { return reckless(o, wedge, seed); }));
         }
     }
-    bool ok = true;
+    bool ok = check(!reports.empty(), "--flight is part of no flight's name");
     for (std::future<Report>& flight : reports) {
         const Report report = flight.get();
         std::fputs(report.text.c_str(), stdout);

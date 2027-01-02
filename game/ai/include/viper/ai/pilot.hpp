@@ -1,18 +1,15 @@
-// AI pilots. Ten times a second, one after the other, each looks at its task and its jet and
-// decides where to go (pilot.cpp); steer.hpp makes lift and load of that, and flight::Manoeuvre on
-// the jet's entity takes them to the stick. In between ground.hpp sees to it that the jet stays
-// clear of the ground.
+// AI pilots. Ten times a second each decides where its jet should go, and steer.hpp makes lift and
+// load of that. traffic.hpp takes over if another aircraft comes too near, then ground.hpp if the
+// ground does. flight::Manoeuvre on the jet's entity takes the result to the stick.
 //
-// Their tasks: to hold a track, an altitude and a speed, to fly the route in their own navigation
-// computer (avionics/navigation.hpp), or to follow a lead (formation.hpp). They see their own jet,
-// the ground and how other aircraft move, for now all of it exactly. traffic.hpp keeps them apart
-// from other aircraft.
+// Tasks: hold a track, an altitude and a speed; fly the route in the jet's own navigation computer
+// (avionics/navigation.hpp); follow a lead (formation.hpp). They know their own jet, the ground and
+// how other aircraft move, for now exactly.
 //
-// On a route they fly straight from steerpoint to steerpoint, in altitude too, with the speed of
-// the leg over the ground, and turn early enough to roll out on the next leg. Initial point and
-// target they fly over first, and over the last steerpoint they circle to the left. A wingman
-// keeps as far to the right of all that as it began. Where the ground is too high for the
-// altitude of a task, they go over it (`keep`), long before ground.hpp would take the jet.
+// A route is flown straight from steerpoint to steerpoint, in altitude too, with the speed of the
+// leg over the ground. Turns begin early enough to roll out on the next leg, but initial point and
+// target are flown over first. Over the last steerpoint they circle to the left. Where the ground
+// is too high for a task, they go over it (`keep`), long before ground.hpp would take the jet.
 #pragma once
 
 #include <viper/ai/formation.hpp>
@@ -53,10 +50,10 @@ struct Pilot {
     double side = 0.0;            // m
     bool arrived = false;         // at the last steerpoint: circling
     // Any task
-    double held_throttle = 0.0;  // what holds the speed, found while flying
-    bool recovering = false;     // ground.hpp has the jet
-    std::uint32_t turn = 0;      // on which tick of a tenth of a second it decides
-    std::uint64_t data = 0;      // PilotData::fingerprint it flies with
+    double held_throttle = 0.0;   // what holds the speed, found while flying
+    bool recovering = false;      // ground.hpp has the jet
+    std::uint32_t slot_tick = 0;  // on which tick of a tenth of a second it decides
+    std::uint64_t data = 0;       // PilotData::fingerprint it flies with
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
@@ -71,7 +68,7 @@ struct Pilot {
         v("arrived", s.arrived);
         v("held_throttle", s.held_throttle);
         v("recovering", s.recovering);
-        v("turn", s.turn);
+        v("slot_tick", s.slot_tick);
         v("data", s.data);
     }
 };
@@ -87,6 +84,7 @@ struct PilotData {
     double throttle_gain = 0.0;      // for each m/s too slow
     double throttle_integral = 0.0;  // the same for each second of it
     double throttle_damping = 0.0;   // less for each m/s^2 it speeds up
+    double brake_at = 0.0;           // m/s too fast: speed brake
     double slowest = 0.0;            // m/s, calibrated airspeed
     double climb_none = 0.0;         // g it could pull: with so few no climb
     double climb_full = 0.0;         // and with so many the steepest
@@ -98,7 +96,7 @@ struct PilotData {
     double route_cut = 0.0;          // m, how far from a steerpoint a turn may pass
     double route_roll = 0.0;         // s, by which a turn begins earlier, to roll into it
     double circle_bank = 0.0;        // rad
-    FormationData formation;
+    FollowData follow;
     TrafficData traffic;
     GroundData ground;
     std::uint64_t fingerprint = 0;  // of every value in the files
@@ -122,15 +120,14 @@ public:
     // air: they cannot take off yet.
     sim::Entity spawn(sim::World& world, const flight::Spawn& spawn);
 
-    // Gives a jet made by spawn() a route, in place of what it did, and the task to fly it: from
-    // where it is to the steerpoint of this number and on, `side` metres to the right of it.
-    // Nothing happens if the route is empty.
+    // Has a jet made by spawn() fly a route: from where it is to the steerpoint of this number and
+    // on, `side` metres to the right of it. Nothing happens if the route is empty.
     void fly_route(sim::World& world, sim::Entity jet, const mission::Route& route, int number,
                    double side) const;
 
-    // Gives a jet made by spawn() a lead and a place beside them. When the lead is gone (shot down,
-    // crashed, landed), it flies on with the route it was given before, from the steerpoint the
-    // lead had selected, or holds its track without one.
+    // Has a jet made by spawn() follow a lead. When the lead is gone (shot down, crashed, landed),
+    // it flies the route it was given before, from the steerpoint the lead had selected, or holds
+    // its track without one.
     void follow(sim::World& world, sim::Entity jet, sim::SimId lead, const Slot& slot) const;
 
 private:

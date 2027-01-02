@@ -2,15 +2,12 @@
 // checks it, and writes Tacview files to look at (PREFIX before their names).
 //
 //   viper_ai_bench [--data DIR] [--acmi PREFIX] [--only PART] [--flight NAME]
-//   viper_ai_bench --measure     write data/ai/f16_load.csv anew, after a change of the flight
-//   model
+//   viper_ai_bench --measure     write data/ai/f16_load.csv anew, when the flight model has changed
 //
 // load table: that file against the flight model (load_table.cpp).
 // dives: the ground rule keeps a reckless pilot alive (dives.cpp).
-// manoeuvres: what F16Vehicle makes of a Manoeuvre, without anything that decides: a break turn,
-// a slice, a loop and reversals, at three speeds, twelve jets in one world.
-// calm: an AI pilot holds a track, an altitude and a speed, turns by 90 degrees, climbs by
-// 3,300 ft, in calm air and with a wind from the side.
+// manoeuvres: what F16Vehicle makes of a Manoeuvre, without a pilot.
+// calm: an AI pilot holds track, altitude and speed, turns and climbs, without and with wind.
 // routes: on the example route, around corners and over a ridge (routes.cpp).
 // formations: wingmen with a lead, rejoining, and keeping apart (formations.cpp).
 // cost: what 16 of them take of a tick.
@@ -323,9 +320,9 @@ int main(int argc, char** argv) {
         } else if (a == "--measure") {
             measure = true;
         } else {
-            std::fprintf(
-                stderr,
-                "usage: viper_ai_bench [--data DIR] [--acmi PREFIX] [--only PART] [--measure]\n");
+            std::fprintf(stderr,
+                         "usage: viper_ai_bench [--data DIR] [--acmi PREFIX] [--only PART] "
+                         "[--flight NAME] [--measure]\n");
             return 2;
         }
     }
@@ -336,6 +333,7 @@ int main(int argc, char** argv) {
         std::string_view name;
         bool (*run)(const Options&);
     };
+    // tests/CMakeLists.txt has the same list.
     constexpr std::array<Part, 7> kParts{{
         {"load", load_table},
         {"dives", all_dives},
@@ -350,15 +348,16 @@ int main(int argc, char** argv) {
         {"cost", cost},
     }};
     bool ok = true;
+    std::string names;
     bool any = false;
     for (const Part& part : kParts) {
+        names += std::string(" ") + std::string(part.name);
         if (only.empty() || only == part.name) {
             ok &= part.run(o);
             any = true;
         }
     }
-    ok &=
-        check(any, "--only needs a part: load, dives, manoeuvres, calm, routes, formations, cost");
+    ok &= check(any, "--only needs one of:" + names);
     std::printf(ok ? "ai bench: all checks passed\n" : "ai bench: FAILED\n");
     return ok ? 0 : 1;
 }

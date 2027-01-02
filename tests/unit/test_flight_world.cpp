@@ -323,6 +323,26 @@ VIPER_TEST("flight world: without their lead wingmen fly the route, from where h
     CHECK(tasks()[2] == Task::Route);
 }
 
+VIPER_TEST("flight world: wingmen go on bit for bit from a state saved in flight") {
+    fi::Start start = intercept();
+    start.wingmen = 3;
+    Game game;
+    CHECK(game.load(state_of(start)));
+    game.fly(5);
+    Game saved;
+    CHECK(saved.load(sim::save_snapshot(game.world)));
+    game.fly(5);
+    saved.fly(5);
+    CHECK(saved.world.state_hash() == game.world.state_hash());
+    // The hash covers only saved fields, so also compare where everybody is.
+    const std::vector<sim::EntityPose> want = game.flying.session.entities(game.world);
+    const std::vector<sim::EntityPose> got = saved.flying.session.entities(saved.world);
+    CHECK(got.size() == want.size());
+    for (std::size_t i = 0; i < std::min(got.size(), want.size()); ++i) {
+        CHECK(got[i].id == want[i].id && got[i].ecef == want[i].ecef);
+    }
+}
+
 VIPER_TEST("flight world: a flight with wingmen starts again the same") {
     fi::Start start = intercept();
     start.wingmen = 3;
@@ -347,7 +367,6 @@ VIPER_TEST("flight world: no wingmen on the runway, and none left from the last 
     CHECK(game.count(fl::kind::kF16, fl::kind::kF16) == 1);
     game.fly(1);
 
-    // The same flight again is the same for the wingmen, too.
     CHECK(game.load(state_of(air)));
     game.fly(5);
     Game fresh;

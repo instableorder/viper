@@ -44,8 +44,8 @@ public:
     }
 };
 
-// The test theatre is a box of two miles on a side that stands 1,800 ft above everything around it.
-// Here the country goes on at the height of the airfield.
+// The test theatre is two miles wide and stands 1,800 ft above everything around it. Here the
+// country goes on at the height of the airfield.
 class Nellis final : public sim::Ground {
 public:
     explicit Nellis(const terrain::EnvironmentService& theatre) : theatre_(theatre) {}

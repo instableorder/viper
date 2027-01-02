@@ -27,6 +27,8 @@ struct Flying {
     sim::Vec3 up;
     double altitude = 0.0;     // m above mean sea level
     double track = 0.0;        // rad true, over the ground
+    sim::Vec3 path{};          // where it flies, unit, ECEF
+    double path_speed = 0.0;   // m/s along it, relative to the Earth
     double speed = 0.0;        // m/s, true airspeed
     double calibrated = 0.0;   // m/s, airspeed
     double most_load = 0.0;    // g it could pull now
@@ -41,20 +43,19 @@ struct Flying {
 // m/s^2 across the flight path in a level turn with this bank.
 [[nodiscard]] double side_of(double bank);
 
-// The climb, m/s, that the ground ahead asks for, along the way the jet is about to turn, to the
-// track `wanted`, which turns itself by `side` (m/s^2, right is positive): over what
-// is higher than the jet on a straight line, and down to what is lower so that it can still level
-// off.
+// The climb, m/s, that the ground ahead asks for on the way to the track `wanted`, which itself
+// turns by `side` (m/s^2, right is positive): straight over what is higher than the jet, and down
+// to what is lower so that it can still level off.
 [[nodiscard]] double climb_for_ground(double wanted, double side, const world::Kinematics& k,
-                                      const Flying& now, double ground_speed,
-                                      const world::Environment& env, const PilotData& d);
+                                      const Flying& now, const world::Environment& env,
+                                      const PilotData& d);
 
 // Throttle and speed brake for a jet `slow` m/s too slow that speeds up by `speeding_up` m/s^2 more
 // than it should. The brake comes out when it is `brake_at` m/s too fast.
 void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_up, double brake_at,
                   const PilotData& d);
 
-// Task::Follow (formation.cpp): a look at the lead, once for each decision, and what to do then.
+// Task::Follow (formation.cpp): first a look at the lead, once for each decision.
 void look_at_lead(Following& f, const world::Kinematics& lead);
 void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k,
             const Flying& now, const world::Environment& env, const PilotData& data);

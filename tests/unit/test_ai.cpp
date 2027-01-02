@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 namespace ai = viper::ai;
@@ -306,7 +307,7 @@ VIPER_TEST("ai pilots: take turns, and only an F-16 has a flight model of one") 
     for (std::uint32_t i = 0; i < 4; ++i) {
         const sim::Entity jet = game.flying.pilots.spawn(game.world, in_the_air());
         game.flying.pilots.fly_route(game.world, jet, northward(36.6, 20000.0), 1, 0.0);
-        CHECK(game.world.ecs().get<ai::Pilot>(jet).turn == i);
+        CHECK(game.world.ecs().get<ai::Pilot>(jet).slot_tick == i);
     }
     const fl::Flight& flight = game.flying.session.flight;
     CHECK(flight.jet(flight.player()) == &flight.jet());
@@ -316,15 +317,15 @@ VIPER_TEST("ai pilots: take turns, and only an F-16 has a flight model of one") 
 
 namespace {
 
-ai::FormationData formation_data() {
-    return ai::PilotData::load(std::filesystem::path(VIPER_DATA_DIR) / "ai").formation;
+ai::FollowData formation_data() {
+    return ai::PilotData::load(std::filesystem::path(VIPER_DATA_DIR) / "ai").follow;
 }
 
 }  // namespace
 
 VIPER_TEST(
     "formation: the place turns with the lead, and moves over when he turns hard towards it") {
-    const ai::FormationData d = formation_data();
+    const ai::FollowData d = formation_data();
     const ai::Slot slot{.back = 800.0, .right = 800.0, .below = 0.0};
     ai::Motion lead{.velocity = kNorth * 220.0};
     const ai::Motion straight = ai::place_of(lead, slot, kUp, d);
@@ -346,20 +347,33 @@ VIPER_TEST(
     CHECK(near(sim::dot(ai::place_of(lead, slot, kUp, d).ecef, kUp), -800.0));
 }
 
-VIPER_TEST("formation: the file says who flies where, and mistakes in it are refused") {
+VIPER_TEST("formation: the file says who flies where") {
     const std::filesystem::path file =
         std::filesystem::path(VIPER_DATA_DIR) / "ai" / "formations.csv";
     const ai::Formation wedge = ai::load_formation(file, "wedge");
     CHECK(wedge[0].follows == 1 && wedge[1].follows == 1 && wedge[2].follows == 3);
     CHECK(wedge[0].slot.right < 0.0 && wedge[1].slot.right > 0.0);
     CHECK(near(ai::from_first(wedge, 4).right, 2.0 * wedge[1].slot.right));
-    bool refused = false;
-    try {
-        (void)ai::load_formation(file, "no such");
-    } catch (const std::runtime_error&) {
-        refused = true;
-    }
-    CHECK(refused);
+}
+
+VIPER_TEST(
+    "formation: a file without the formation, a number, or a lead before the number is refused") {
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() / "viper_test_formations.csv";
+    const auto refused = [&file](const char* rows) {
+        std::ofstream{file} << "formation,number,follows,back,right,below\n" << rows;
+        try {
+            (void)ai::load_formation(file, "trail");
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(!refused("trail,2,1,100,0,0\ntrail,3,2,100,0,0\ntrail,4,3,100,0,0\n"));
+    CHECK(refused("wedge,2,1,100,0,0\nwedge,3,2,100,0,0\nwedge,4,3,100,0,0\n"));
+    CHECK(refused("trail,2,1,100,0,0\ntrail,3,2,100,0,0\n"));
+    CHECK(refused("trail,2,1,100,0,0\ntrail,3,4,100,0,0\ntrail,4,3,100,0,0\n"));
+    std::filesystem::remove(file);
 }
 
 VIPER_TEST(
