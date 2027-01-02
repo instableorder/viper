@@ -250,11 +250,12 @@
 // around, wheel to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre (bindable as
 // view_centre). Flight world: Esc the pause menu, and the bindings (defaults: arrows stick, Z/X
 // rudder, Page Up/Down throttle, G gear, B speed brake, W wheel brakes, E and Q next and previous
-// steerpoint, D the DED's page about it, V the view from behind the next wingman or bandit, P pause
-// without a menu, F2 binding screen). Testbed: Page Up/Down throttle, arrows pitch and roll, Pause
-// pause. Console: help, set/get/reset tunables, save FILE, pause, resume, timescale X, fullscreen,
-// quit; in the flight world also load FILE (a new flight that begins with a snapshot), restart (the
-// last flight from its beginning) and ui reload (read the menus again).
+// steerpoint, D the DED's page about it, V the view from behind the next wingman or bandit, Shift+V
+// the previous one, P pause without a menu, F2 binding screen). Testbed: Page Up/Down throttle,
+// arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save FILE, pause,
+// resume, timescale X, fullscreen, quit; in the flight world also load FILE (a new flight that
+// begins with a snapshot), restart (the last flight from its beginning) and ui reload (read the
+// menus again).
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
@@ -1688,7 +1689,7 @@ int main(int argc, char** argv) {
     render::clouds::Weather sky = o.sky;  // the one wanted; changed from the console and F5
     viper::app::ViewControl view;
     viper::app::ChaseCamera chase;
-    bool chase_next = false;  // V was pressed
+    std::optional<viper::app::ChaseCamera::Step> chase_step;  // V was pressed
     if (cockpit_eye) {
         view.design_eye = *cockpit_eye;
     }
@@ -2482,7 +2483,9 @@ int main(int argc, char** argv) {
                 } else if (action == flight::action::kViewCentre) {
                     centre_view();
                 } else if (action == flight::action::kViewChase) {
-                    chase_next = true;
+                    using Step = viper::app::ChaseCamera::Step;
+                    const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+                    chase_step = shift ? Step::Previous : Step::Next;
                 } else if (action == flight::action::kDedSteerpoint) {
                     ded_steerpoint = !ded_steerpoint;
                 }
@@ -2771,12 +2774,12 @@ int main(int argc, char** argv) {
                 }
             }
             // Not over a camera of the command line.
-            if (chase_next && (chase.on() || !view.free)) {
+            if (chase_step && (chase.on() || !view.free)) {
                 view.centre();
-                chase.next(jet_now.entities, jet_now.player.id.value);
+                chase.step(jet_now.entities, jet_now.player.id.value, *chase_step);
                 view.free.reset();
             }
-            chase_next = false;
+            chase_step.reset();
             if (chase.on()) {
                 chase.follow(jet_now.entities, frame_dt);
                 view.free.reset();

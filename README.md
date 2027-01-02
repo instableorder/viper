@@ -135,7 +135,7 @@ button pressed, and *Save* writes `~/.config/viper/bindings.txt`
 The world drawn is the baked theatre: `--theatre DIR`, else `$VIPER_THEATRE`,
 else `~/.cache/viper/out/nevada` if baked there, else the small test theatre
 in `data/terrain/nellis-test`. Looking around: right mouse drag, wheel to zoom,
-keypad 4/6/8/2 and 5 to centre, <kbd>V</kbd> to go behind the next wingman or bandit
+keypad 4/6/8/2 and 5 to centre, <kbd>V</kbd> to go behind the next wingman or bandit, <kbd>Shift</kbd>+<kbd>V</kbd> the previous
 (drag swings around it, wheel goes nearer) and at last back to the cockpit, or OpenTrack (`--opentrack`, its "UDP over
 network" output on port 4242). `--utc 2026-10-15T18:30` sets the sun.
 

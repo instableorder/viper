@@ -1,5 +1,6 @@
 // The view from outside (V): a camera behind another aircraft that turns with it and can be
-// swung around it. Each press goes on: the wingmen, the bandits, back to the cockpit.
+// swung around it. Each press goes on: the wingmen, the bandits, back to the cockpit; with Shift
+// the other way round.
 //
 // Presentation only: it reads the published entities and never touches the sim.
 #pragma once
@@ -15,8 +16,9 @@ namespace viper::app {
 
 class ChaseCamera {
 public:
-    // The next aircraft after the one it follows; none after the last. `player` is left out.
-    void next(std::span<const sim::EntityPose> entities, std::uint64_t player);
+    enum class Step : std::uint8_t { Next, Previous };
+    // To another aircraft than the player's; past the last or the first one, to none.
+    void step(std::span<const sim::EntityPose> entities, std::uint64_t player, Step to);
     void stop() { target_ = 0; }
     [[nodiscard]] bool on() const noexcept { return target_ != 0; }
 

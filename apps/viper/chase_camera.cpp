@@ -6,8 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <numbers>
-#include <utility>
+#include <vector>
 
 namespace viper::app {
 
@@ -22,22 +23,20 @@ const sim::EntityPose* find(std::span<const sim::EntityPose> entities, std::uint
 
 }  // namespace
 
-void ChaseCamera::next(std::span<const sim::EntityPose> entities, std::uint64_t player) {
-    // Wingmen first, then bandits, each by id.
-    const auto order = [](const sim::EntityPose& e) {
-        return std::pair{e.kind == flight::kind::kBandit, e.id};
-    };
-    const sim::EntityPose* const now = find(entities, target_);
-    const sim::EntityPose* following = nullptr;
-    for (const sim::EntityPose& e : entities) {
-        const bool aircraft = e.kind == flight::kind::kF16 || e.kind == flight::kind::kBandit;
-        const bool later = now == nullptr || order(e) > order(*now);
-        const bool nearest = following == nullptr || order(e) < order(*following);
-        if (aircraft && e.id != player && later && nearest) {
-            following = &e;
+void ChaseCamera::step(std::span<const sim::EntityPose> entities, std::uint64_t player, Step to) {
+    // The round: the cockpit, the wingmen, the bandits.
+    std::vector<std::uint64_t> round{0};
+    for (const std::uint32_t kind : {flight::kind::kF16, flight::kind::kBandit}) {
+        for (const sim::EntityPose& e : entities) {  // sorted by id
+            if (e.kind == kind && e.id != player) {
+                round.push_back(e.id);
+            }
         }
     }
-    target_ = following != nullptr ? following->id : 0;
+    const auto now = std::ranges::find(round, target_);
+    const std::size_t at = now != round.end() ? static_cast<std::size_t>(now - round.begin()) : 0;
+    const std::size_t by = to == Step::Next ? 1 : round.size() - 1;
+    target_ = round[(at + by) % round.size()];
     settled_ = false;
     home();
 }

@@ -64,7 +64,8 @@ const input::ControlSet& control_set() {
                 {"steerpoint_previous", false, "steer to the previous steerpoint",
                  input::OwnCommand{kSteerpoint, steerpoint::kPrevious}},
                 {"ded_steerpoint", true, "the DED's page about the steerpoint on/off"},
-                {"view_chase", true, "the view from behind the next wingman or bandit"},
+                {"view_chase", true,
+                 "the view from behind the next wingman or bandit, with Shift the previous"},
             },
     };
     return set;

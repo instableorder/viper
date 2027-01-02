@@ -14,6 +14,7 @@ namespace sim = viper::sim;
 namespace fl = viper::flight;
 using viper::app::ChaseCamera;
 using viper::app::FreeCamera;
+using Step = ChaseCamera::Step;
 
 namespace {
 
@@ -44,15 +45,19 @@ VIPER_TEST("chase camera: goes through the wingmen, then the bandit, and back to
                          aircraft(5, fl::kind::kF16, 180.0)};
     ChaseCamera chase;
     CHECK(!chase.on());
-    for (const double heading : {90.0, 180.0, 0.0}) {
-        chase.next(all, 1);
-        CHECK(chase.on());
-        chase.follow(all, 0.016);
-        CHECK(near(std::remainder(chase.camera().heading_deg - heading, 360.0), 0.0, 1e-6));
-    }
-    chase.next(all, 1);
-    CHECK(!chase.on());
-    chase.next({all.data(), 1}, 1);  // nobody but the player
+    const auto goes_through = [&](Step to, const std::array<double, 3>& headings) {
+        for (const double heading : headings) {
+            chase.step(all, 1, to);
+            CHECK(chase.on());
+            chase.follow(all, 0.016);
+            CHECK(near(std::remainder(chase.camera().heading_deg - heading, 360.0), 0.0, 1e-6));
+        }
+        chase.step(all, 1, to);
+        CHECK(!chase.on());
+    };
+    goes_through(Step::Next, {90.0, 180.0, 0.0});
+    goes_through(Step::Previous, {0.0, 180.0, 90.0});
+    chase.step({all.data(), 1}, 1, Step::Next);  // nobody but the player
     CHECK(!chase.on());
 }
 
@@ -70,7 +75,7 @@ VIPER_TEST("chase camera: is behind and above, looks at the aircraft, and swings
         return sim::norm(sim::cross(all[0].ecef - sim::geo::to_ecef(g), ahead));
     };
     ChaseCamera chase;
-    chase.next(all, 1);
+    chase.step(all, 1, Step::Next);
     chase.follow(all, 0.016);
     CHECK(chase.camera().lon_deg < kLon && near(chase.camera().lat_deg, kLat, 1e-6));
     CHECK(chase.camera().alt_ft > 3030.0 / 0.3048);
@@ -86,7 +91,7 @@ VIPER_TEST("chase camera: is behind and above, looks at the aircraft, and swings
 VIPER_TEST("chase camera: turns after the aircraft, and stops when it is gone") {
     std::array all{aircraft(4, fl::kind::kF16, 350.0)};
     ChaseCamera chase;
-    chase.next(all, 1);
+    chase.step(all, 1, Step::Next);
     chase.follow(all, 0.016);
     all[0] = aircraft(4, fl::kind::kF16, 20.0);
     chase.follow(all, 0.1);
