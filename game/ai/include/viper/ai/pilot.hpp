@@ -143,9 +143,9 @@ public:
                            int number);
 
     // Has a jet made by spawn() follow a lead, as this number of the flight. When the lead is gone
-    // (shot down, crashed), it flies the route it was given before, from the leg that is the
-    // shortest way from where it is, or holds its track without one. When the lead lands, it lands
-    // after them.
+    // (shot down, crashed), it flies the route it was given before, to the steerpoint the lead
+    // named last. If its own route has no such one, it joins by the shortest way; without a route
+    // it holds its track. When the lead lands, it lands after them.
     void follow(sim::World& world, sim::Entity jet, sim::SimId lead, const Slot& slot,
                 int number = 2) const;
 

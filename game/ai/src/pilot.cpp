@@ -168,11 +168,12 @@ const Contact* lead_in(const Known& known, const Following& f) {
 }
 
 // An AI lead says so; the player lowers the gear near the runway.
-bool lead_lands(const Contact& lead, const Following& f, const Field& field, const RunwayData& d) {
-    const world::OnRunway at = field.line.where(lead.motion.ecef);
-    return lead.lands ||
-           (f.gear_was_up && lead.gear_down && level_size(at.along, at.across) < d.leave &&
-            field.height(lead.motion.ecef) < d.leave_height);
+bool lead_lands(const Said& said, const sim::Vec3& ecef, const Following& f, const Field& field,
+                const RunwayData& d) {
+    const world::OnRunway at = field.line.where(ecef);
+    return said.lands ||
+           (f.gear_was_up && said.gear_down && level_size(at.along, at.across) < d.leave &&
+            field.height(ecef) < d.leave_height);
 }
 
 void begin_landing(Pilot& p) {
@@ -185,11 +186,12 @@ void begin_landing(Pilot& p) {
 void land_as_lead_does(const Known& known, Following& f, Pilot& p, flight::Manoeuvre& m,
                        const world::Kinematics& k, const Field& field, const RunwayData& d) {
     const Contact* const lead = known.find(f.lead);
-    if (lead == nullptr) {
+    const Said* const said = known.said_by(f.lead);
+    if (lead == nullptr || said == nullptr) {
         return;
     }
-    f.gear_was_up = f.gear_was_up || !lead->gear_down;
-    const bool lands = lead_lands(*lead, f, field, d);
+    f.gear_was_up = f.gear_was_up || !said->gear_down;
+    const bool lands = lead_lands(*said, lead->motion.ecef, f, field, d);
     const bool may_return = p.phase < RunwayPhase::Flare && field.height(k.ecef) > d.decide;
     if (p.task == Task::Follow && lands) {
         begin_landing(p);
@@ -236,6 +238,24 @@ std::uint8_t next_from_here(const avionics::NavigationState& nav, const world::K
     return best;
 }
 
+// The steerpoint that somebody who led the flight has named last, if the own route has it.
+std::optional<std::uint8_t> told_steerpoint(const Known& known,
+                                            const avionics::NavigationState& nav) {
+    const Heard* last = nullptr;
+    for (const Heard& h : known.flight) {
+        if (h.said.steerpoint > 0 && (last == nullptr || h.tick > last->tick)) {
+            last = &h;
+        }
+    }
+    if (last == nullptr || last->said.steerpoint > nav.count) {
+        return std::nullopt;
+    }
+    const auto i = static_cast<std::uint8_t>(last->said.steerpoint - 1);
+    const Place& place = last->said.place;
+    const bool same = nav.lat_deg[i] == place.lat_deg && nav.lon_deg[i] == place.lon_deg;
+    return same ? std::optional{i} : std::nullopt;
+}
+
 // Takes the place of a lead who is gone, if that one followed somebody: who follows whom was
 // briefed, so everybody knows.
 bool follow_next(const sim::Ecs& ecs, Following& f) {
@@ -273,7 +293,8 @@ void go_on_alone(const Moment& t) {
         t.p.speed = t.now.speed;
         return;
     }
-    t.nav->selected = next_from_here(*t.nav, t.k, t.now, t.data);
+    t.nav->selected =
+        told_steerpoint(t.known, *t.nav).value_or(next_from_here(*t.nav, t.k, t.now, t.data));
     begin_route(t.p, t.k, t.f != nullptr ? t.f->slot.right : 0.0, t.env);
 }
 
@@ -308,7 +329,8 @@ void follow_lead(const Moment& t) {
         call.word = t.f->blind ? Word::Blind : Word::Visual;
         say(t.world.ecs(), call);
     }
-    follow(*t.f, lead, t.p, t.m, t.k, t.now, t.env, t.data);
+    const Said* const said = t.known.said_by(t.f->lead);
+    follow(*t.f, lead, said != nullptr ? said->number : 1, t.p, t.m, t.k, t.now, t.env, t.data);
 }
 
 // False on the runway, the final and the way out: there the rules for the ground and for other
@@ -509,8 +531,9 @@ sim::Entity Pilots::spawn(sim::World& world, const flight::Spawn& spawn) {
         p.lane = world::RunwayLine{*runway}.where(ecs.get<world::Kinematics>(jet).ecef).across;
     }
     ecs.add<Pilot>(jet, p);
-    ecs.add<Senses>(
-        jet, {.notice = world.make_stream(ecs.sim_id(jet).value, world::rng::kPurposeNotice)});
+    Senses senses;
+    senses.notice = world.make_stream(ecs.sim_id(jet).value, world::rng::kPurposeNotice);
+    ecs.add<Senses>(jet, senses);
     return jet;
 }
 

@@ -275,9 +275,8 @@ VIPER_TEST("flight world: wingmen begin in a wedge, 2 on the left, 3 on the righ
     }
 }
 
-VIPER_TEST("flight world: without their lead wingmen fly the route, from where they are") {
+VIPER_TEST("flight world: without their lead wingmen fly on to the steerpoint he named last") {
     fi::Start start = intercept();
-    start.spawn.lat_deg = 37.4;  // between the second and the third
     start.wingmen = 3;
     for (int i = 0; i < 4; ++i) {
         viper::mission::Steerpoint s;
@@ -319,8 +318,7 @@ VIPER_TEST("flight world: without their lead wingmen fly the route, from where t
     die(ecs.find(game.flying.session.flight.player()));
     game.fly(1);
     CHECK(tasks() == (std::array{Task::Route, Task::Route, Task::Follow}));
-    // The lead had selected the last one; they cannot know.
-    CHECK(av::Navigation::of(game.world, ecs.sim_id(wingmen[0]))->selected == 2);
+    CHECK(av::Navigation::of(game.world, ecs.sim_id(wingmen[0]))->selected == 3);
     die(wingmen[1]);  // 4 has nobody left
     game.fly(1);
     CHECK(tasks()[2] == Task::Route);

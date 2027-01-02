@@ -212,8 +212,8 @@ double most_load(double lead_load, double faster, const Flying& now, const Follo
 }
 
 // Blind: to a place behind and above where the lead must be.
-Course search(const Contact& contact, const Pilot& p, const world::Kinematics& k, const Flying& now,
-              const world::Environment& env, const PilotData& data) {
+Course search(const Contact& contact, int lead_number, const Pilot& p, const world::Kinematics& k,
+              const Flying& now, const world::Environment& env, const PilotData& data) {
     const FollowData& d = data.follow;
     const Motion& lead = contact.motion;
     const auto level = [&now](const sim::Vec3& v) { return v - now.up * sim::dot(v, now.up); };
@@ -228,18 +228,18 @@ Course search(const Contact& contact, const Pilot& p, const world::Kinematics& k
     return {.track = dm::atan2(sim::dot(wanted, now.ned.east), sim::dot(wanted, now.ned.north)),
             .altitude = sim::geo::to_geodetic(lead.ecef).height.si() -
                         env.atmosphere().geoid_undulation +
-                        d.blind_above * (p.number - contact.number),
+                        d.blind_above * (p.number - lead_number),
             .steepest = data.route_climb_angle,
             .slow = std::max(sim::norm(wanted) - level_speed(k, now), too_slow)};
 }
 
 }  // namespace
 
-void follow(const Following& f, const Contact& contact, Pilot& p, flight::Manoeuvre& m,
-            const world::Kinematics& k, const Flying& now, const world::Environment& env,
-            const PilotData& data) {
+void follow(const Following& f, const Contact& contact, int lead_number, Pilot& p,
+            flight::Manoeuvre& m, const world::Kinematics& k, const Flying& now,
+            const world::Environment& env, const PilotData& data) {
     if (f.blind) {
-        fly(search(contact, p, k, now, env, data), p, m, k, now, env, data);
+        fly(search(contact, lead_number, p, k, now, env, data), p, m, k, now, env, data);
         return;
     }
     const FollowData& d = data.follow;

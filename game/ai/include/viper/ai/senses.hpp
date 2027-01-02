@@ -8,11 +8,15 @@
 //
 // Datalink: those of the same flight send where they are, every few seconds, until they are dead.
 //
-// Both keep what they found in the jet's track table (sim/track.hpp), as the radar does. Known is
-// made of it anew at each decision, with each aircraft once, from what was sensed last. What is
-// seen at the moment is known exactly, the rest as it would be by now if it had flown straight on.
+// What the flight tells each other is in implied_radio.hpp.
+//
+// Eyes and datalink keep what they found in the jet's track table (sim/track.hpp), as the radar
+// does. Known is made of it anew at each decision, with each aircraft once, from what was sensed
+// last. What is seen at the moment is known exactly, the rest as it would be by now if it had flown
+// straight on.
 #pragma once
 
+#include <viper/ai/implied_radio.hpp>
 #include <viper/ai/motion.hpp>
 #include <viper/core/pcg.hpp>
 #include <viper/sim/ecs.hpp>
@@ -37,22 +41,21 @@ struct Contact {
     bool just_noticed = false;  // for the first time in a while
     bool enemy = false;         // of another side
     bool friendly = false;      // of the same flight
-    int number = 1;             // in it
     // Seen shot down or crashed, or standing on the ground: nobody to follow.
     bool out = false;
-    // Said on the radio, by those of the same flight.
-    bool lands = false;      // an AI pilot who lands
-    bool gear_down = false;  // the player's
 };
 
 struct Known {
     std::vector<Contact> aircraft;
+    HeardOfFlight flight;
     // From the tower, in a world with a runway.
     std::vector<Motion> near_field;  // the aircraft near the runway
     std::optional<Motion> before;    // who takes off before them
     int waiting = 0;                 // how many land before them, and have not begun the final
 
     [[nodiscard]] const Contact* find(sim::SimId who) const noexcept;
+    // Null if nothing was heard of them.
+    [[nodiscard]] const Said* said_by(sim::SimId who) const noexcept;
 };
 
 // On the jet's entity, beside ai.Pilot.
@@ -60,15 +63,26 @@ struct Senses {
     static constexpr sim::ComponentId kComponentId = world::component::kSenses;
     static constexpr std::string_view kComponentName = "ai.Senses";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    static constexpr std::uint32_t kVersion = 2;  // 2: heard
 
     core::Pcg32 notice;            // one draw for each look at somebody not noticed yet
     std::uint32_t next_track = 1;  // in the jet's track table
+    HeardOfFlight heard;
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
         v("notice", s.notice);
         v("next_track", s.next_track);
+        for (auto& h : s.heard) {
+            v("from", h.from);
+            v("tick", h.tick);
+            v("number", h.said.number);
+            v("lands", h.said.lands);
+            v("gear_down", h.said.gear_down);
+            v("steerpoint", h.said.steerpoint);
+            v("lat_deg", h.said.place.lat_deg);
+            v("lon_deg", h.said.place.lon_deg);
+        }
     }
 };
 
