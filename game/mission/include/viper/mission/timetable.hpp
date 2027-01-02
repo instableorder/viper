@@ -47,4 +47,7 @@ struct Timetable {
 // to that, so a route may go on past midnight.
 [[nodiscard]] Timetable timetable(const Route& route, double begin_s);
 
+// The route with the speed of every leg in the steerpoint it leads to, as the timetable has it.
+[[nodiscard]] Route with_speeds(Route route, double begin_s);
+
 }  // namespace viper::mission

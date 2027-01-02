@@ -1,6 +1,8 @@
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/fight/flight_world.hpp>
+#include <viper/flight/route_check.hpp>
+#include <viper/mission/timetable.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/world/components.hpp>
@@ -15,7 +17,8 @@ constexpr double kRadPerDeg = 0.017453292519943295;
 constexpr double kWingmanRight = 300.0;   // m
 constexpr double kWingmanBehind = 150.0;  // m
 
-void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start) {
+void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start,
+                   const mission::Route& route) {
     if (start.wingmen <= 0) {
         return;
     }
@@ -39,7 +42,8 @@ void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start) {
         flight::Spawn spawn = start.spawn;  // the height, too: the Earth is flat enough here
         spawn.lat_deg = place.latitude.si() / kRadPerDeg;
         spawn.lon_deg = place.longitude.si() / kRadPerDeg;
-        (void)flying.pilots.spawn(world, spawn);
+        const sim::Entity jet = flying.pilots.spawn(world, spawn);
+        flying.pilots.fly_route(world, jet, route, start.steerpoint.value_or(1), kWingmanRight * i);
     }
 }
 
@@ -58,8 +62,10 @@ std::vector<std::uint8_t> start_state(const Start& start, const std::filesystem:
     FlightWorld flying{world, data, ground, replace};
     flying.session.environment.atmosphere().geoid_undulation = start.geoid_undulation;
     flying.session.flight.populate(world, start.spawn);
-    (void)flying.fight.populate(world, start.bandit, start.route, start.steerpoint);
-    spawn_wingmen(world, flying, start);
+    const mission::Route route =
+        mission::with_speeds(start.route, flight::seconds_of_day(start.spawn) - start.flown_s);
+    (void)flying.fight.populate(world, start.bandit, route, start.steerpoint);
+    spawn_wingmen(world, flying, start, route);
     return sim::save_snapshot(world);
 }
 

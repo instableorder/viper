@@ -75,6 +75,12 @@ public:
     [[nodiscard]] sim::SimId player() const noexcept { return player_.id; }
     [[nodiscard]] const fm::F16& jet() const noexcept { return *player_.model; }
 
+    // The flight model of any of the jets; null if none of them has this id.
+    [[nodiscard]] const fm::F16* jet(sim::SimId id) const noexcept {
+        const Airframe& found = airframe(id);
+        return found.id == id ? found.model.get() : nullptr;
+    }
+
     // The player's Health is dead (W11): F16Vehicle::step watches the Health,
     // logs the death once and keeps this flag; Flight::view() copies it into
     // JetView::dead. Setup state, not sim state: a reload that restores a

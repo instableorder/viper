@@ -76,6 +76,9 @@ struct Stick {
     double roll_trim = 0.0;   // deg/s
 };
 
+// The load factor the hands pull while the lift is still `off` (rad) from where it should be.
+[[nodiscard]] double load_while_rolling(double load, double off) noexcept;
+
 // The stick for this tick. Changes only m.held_load.
 [[nodiscard]] Stick follow(Manoeuvre& m, const HandsData& hands, const fm::BodyState& jet,
                            const fm::FlightData& air, double dt) noexcept;

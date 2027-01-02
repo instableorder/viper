@@ -178,5 +178,6 @@ VIPER_TEST("route: a time that no speed can meet is missed by so much") {
     CHECK(before.legs[0].speed_kt == mission::kUsualSpeed);
     early[1].time_s = at(0, 5);
     CHECK(near(mission::timetable(early, at(23, 55)).legs[0].arrival_s, 600.0, 1e-6));
+    CHECK(mission::with_speeds({}, kBegin).empty());
     CHECK(mission::timetable({}, kBegin).legs.empty());
 }

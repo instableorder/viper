@@ -41,13 +41,16 @@ struct Start {
     double geoid_undulation = 0.0;
     std::optional<Setup> bandit;
     // AI pilots with the same jet, fuel and stores, each 300 m to the right of the one before and
-    // 150 m behind, the first beside the player. Only with a start in the air: on the runway
-    // there are none, until they can take off.
+    // 150 m behind, the first beside the player. With a route each flies it alone, as far to the
+    // right of it as it begins; without one it holds its track. Only with a start in the air: on
+    // the runway there are none, until they can take off.
     int wingmen = 0;
     mission::Route route;  // loaded into the jet; may be empty
     // The steerpoint one is guided to at first, from 1. Nullopt: the first one, or on the ground,
     // where one stands at that already, the second.
     std::optional<int> steerpoint;
+    // How long before this start the route began, s: its timetable counts from there.
+    double flown_s = 0.0;
 };
 inline constexpr int kMostWingmen = 3;
 

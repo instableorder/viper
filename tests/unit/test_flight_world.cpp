@@ -10,6 +10,7 @@
 #include <viper/fight/fight.hpp>
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/flight/route_check.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/replay.hpp>
 #include <viper/sim/snapshot.hpp>
@@ -269,6 +270,44 @@ VIPER_TEST("flight world: wingmen begin beside and behind the player, at the sam
         n += 1.0;
     }
     CHECK(n == 3.0);
+}
+
+VIPER_TEST("flight world: wingmen fly the route from where it is, at the speeds of its timetable") {
+    fi::Start start = intercept();
+    start.wingmen = 2;
+    for (int i = 0; i < 4; ++i) {
+        viper::mission::Steerpoint s;
+        s.lat_deg = 36.75 + 0.5 * i;
+        s.lon_deg = -115.45;
+        s.altitude_ft = 20000.0;
+        start.route.push_back(s);
+    }
+    // 90 miles in 12 minutes since it began, of which 4 have passed.
+    start.flown_s = 240.0;
+    start.route[3].time_s =
+        static_cast<int>(std::fmod(fl::seconds_of_day(start.spawn) + 480.0, 86'400.0));
+    start.steerpoint = 3;
+
+    Game game;
+    CHECK(game.load(state_of(start)));
+    double side = 300.0;
+    for (const sim::Entity e : game.world.ecs().entities(sim::mask_of<viper::ai::Pilot>())) {
+        const viper::ai::Pilot& p = game.world.ecs().get<viper::ai::Pilot>(e);
+        CHECK(p.task == viper::ai::Task::Route);
+        CHECK(p.side == side);
+        side += 300.0;
+        const av::NavigationState* nav = av::Navigation::of(game.world, game.world.ecs().sim_id(e));
+        CHECK(nav != nullptr && nav->count == 4 && nav->selected == 2);
+        CHECK(nav != nullptr && std::abs(nav->speed_kt[2] - 449.5) < 1.5);
+    }
+    CHECK(side == 900.0);
+    const auto to = game.flying.fight.destination(game.world);
+    CHECK(to && to->number == 3);
+    game.fly(5);
+    Game again;
+    CHECK(again.load(state_of(start)));
+    again.fly(5);
+    CHECK(again.world.state_hash() == game.world.state_hash());
 }
 
 VIPER_TEST("flight world: no wingmen on the runway, and none left from the last flight") {

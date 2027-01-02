@@ -1,8 +1,10 @@
 #include <viper/avionics/navigation.hpp>
+#include <viper/mission/timetable.hpp>
 #include <viper/sim/world.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <utility>
 
 namespace viper::avionics {
 
@@ -42,11 +44,24 @@ mission::Steerpoint steerpoint_of(const NavigationState& s, std::size_t i) {
 
 }  // namespace
 
-Navigation::Navigation(sim::World& world) {
+Navigation::Navigation(sim::World& world, std::function<sim::SimId()> player) {
     world.ecs().register_component<NavigationState>();
-    world.on_command(world::command::kSteerpoint, [](sim::World& w, const sim::Command& c) {
-        w.ecs().each<NavigationState>([&c](sim::Entity, NavigationState& s) { select(s, c); });
+    world.on_command(world::command::kSteerpoint,
+                     [player = std::move(player)](sim::World& w, const sim::Command& c) {
+                         if (NavigationState* s = of(w, player()); s != nullptr) {
+                             select(*s, c);
+                         }
+                     });
+}
+
+NavigationState* Navigation::of(sim::World& world, sim::SimId platform) {
+    NavigationState* found = nullptr;
+    world.ecs().each<NavigationState>([&](sim::Entity, NavigationState& s) {
+        if (s.platform == platform) {
+            found = &s;
+        }
     });
+    return found;
 }
 
 void Navigation::load(sim::World& world, sim::SimId platform, const mission::Route& route,
@@ -54,8 +69,11 @@ void Navigation::load(sim::World& world, sim::SimId platform, const mission::Rou
     if (route.empty()) {
         return;
     }
+    NavigationState* const had = of(world, platform);
     sim::Ecs& ecs = world.ecs();
-    NavigationState& s = ecs.get<NavigationState>(ecs.create<NavigationState>());
+    NavigationState& s =
+        had != nullptr ? *had : ecs.get<NavigationState>(ecs.create<NavigationState>());
+    s = NavigationState{};
     s.platform = platform;
     s.count = static_cast<std::uint8_t>(std::min(route.size(), mission::kMostSteerpoints));
     s.selected = static_cast<std::uint8_t>(std::clamp(number, 1, static_cast<int>(s.count)) - 1);
@@ -66,6 +84,7 @@ void Navigation::load(sim::World& world, sim::SimId platform, const mission::Rou
         s.altitude_ft[i] = from.altitude_ft;
         s.time_s[i] = from.time_s.value_or(NavigationState::kNoTime);
         s.kind[i] = static_cast<std::uint8_t>(from.kind);
+        s.speed_kt[i] = from.speed_kt.value_or(mission::kUsualSpeed);
     }
 }
 

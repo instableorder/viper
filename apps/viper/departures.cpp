@@ -295,6 +295,7 @@ Departure planned_flight(const fight::Start& common, const mission::Plan& plan,
             ground);
         begins = table.legs[i - 1].arrival_s;
         start.spawn.epoch_days += begins / 86'400.0;
+        start.flown_s = begins;
         start.steerpoint = static_cast<int>(std::min(i + 2, route.size()));
         place = std::format("In the air at {}{}{}", i + 1, s.name.empty() ? "" : " ", s.name);
     }
