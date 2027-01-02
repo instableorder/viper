@@ -27,6 +27,8 @@ struct Flying {
     sim::Vec3 up;
     double altitude = 0.0;     // m above mean sea level
     double track = 0.0;        // rad true, over the ground
+    sim::Vec3 path{};          // where it flies, unit, ECEF
+    double path_speed = 0.0;   // m/s along it, relative to the Earth
     double speed = 0.0;        // m/s, true airspeed
     double calibrated = 0.0;   // m/s, airspeed
     double most_load = 0.0;    // g it could pull now

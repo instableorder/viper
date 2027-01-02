@@ -175,7 +175,7 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
                 rows.push_back(row);
             }
             range.log_to(o.acmi.empty() ? "" : o.acmi + "wedge-" + figure.name + ".acmi");
-            const ai::FormationData data = ai::PilotData::load(o.data / "ai").formation;
+            const ai::FollowData data = ai::PilotData::load(o.data / "ai").follow;
             Lead script;
             script.throttle = ecs.get<flight::Manoeuvre>(lead).throttle;
             // Long enough for number 4 to be late.
@@ -201,8 +201,8 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
                     const double away = sim::norm(w.ecef - his.ecef);
                     r.nearest = std::min(r.nearest, away);
                     r.farthest = std::max(r.farthest, away);
-                    const ai::Motion place = ai::place_of(
-                        {his.ecef, his.velocity, his.acceleration}, r.slot, frame_of(his).up, data);
+                    const ai::Motion place =
+                        ai::place_of(ai::motion_of(his), r.slot, frame_of(his).up, data);
                     const double in_place = 0.1 * (r.slot.back + std::abs(r.slot.right));
                     if (now > figure.ends && sim::norm(place.ecef - w.ecef) > in_place) {
                         r.back = now - figure.ends;
@@ -270,7 +270,7 @@ void rejoins(Reports& reports, const Options& o, const ai::Formation& wedge) {
                 away.altitude -= from.below;
                 const sim::Entity jet = range.flying.pilots.spawn(range.world, away);
                 range.flying.pilots.follow(range.world, jet, ecs.sim_id(lead), wedge[0].slot);
-                const ai::FormationData data = ai::PilotData::load(o.data / "ai").formation;
+                const ai::FollowData data = ai::PilotData::load(o.data / "ai").follow;
                 Lead script;
                 double since = 0.0;
                 double nearest = 1e9;
@@ -284,8 +284,8 @@ void rejoins(Reports& reports, const Options& o, const ai::Formation& wedge) {
                         script.hold(ecs.get<flight::Manoeuvre>(lead), k, bank, 0.0, 210.0);
                     }
                     nearest = std::min(nearest, sim::norm(w.ecef - k.ecef));
-                    const ai::Motion place = ai::place_of({k.ecef, k.velocity, k.acceleration},
-                                                          wedge[0].slot, frame_of(k).up, data);
+                    const ai::Motion place =
+                        ai::place_of(ai::motion_of(k), wedge[0].slot, frame_of(k).up, data);
                     // Ahead of the place, once they have been behind it and close.
                     const sim::Vec3 off = w.ecef - place.ecef;
                     const double ahead = sim::dot(off, frame_of(k).path);

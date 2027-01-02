@@ -6,7 +6,7 @@
 // beside a lead.
 #pragma once
 
-#include <viper/ai/formation.hpp>
+#include <viper/ai/motion.hpp>
 #include <viper/sim/vec.hpp>
 
 #include <map>

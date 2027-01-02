@@ -17,6 +17,8 @@ Flying flying_of(const world::Kinematics& k, const fm::FlightData& air,
     f.up = -f.ned.down;
     f.altitude = at.height.si() - env.atmosphere().geoid_undulation;
     f.track = dm::atan2(sim::dot(k.velocity, f.ned.east), sim::dot(k.velocity, f.ned.north));
+    f.path_speed = std::max(sim::norm(k.velocity), 1.0);
+    f.path = k.velocity / f.path_speed;
     f.calibrated = air.cas;
     f.most_load = d.ground.most_load(air.qbar / (air.mass * fm::kG0));
     const sim::Vec3 through_air = k.velocity - env.wind_ecef(k.ecef);

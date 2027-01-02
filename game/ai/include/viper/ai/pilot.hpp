@@ -50,10 +50,10 @@ struct Pilot {
     double side = 0.0;            // m
     bool arrived = false;         // at the last steerpoint: circling
     // Any task
-    double held_throttle = 0.0;  // what holds the speed, found while flying
-    bool recovering = false;     // ground.hpp has the jet
-    std::uint32_t turn = 0;      // on which tick of a tenth of a second it decides
-    std::uint64_t data = 0;      // PilotData::fingerprint it flies with
+    double held_throttle = 0.0;   // what holds the speed, found while flying
+    bool recovering = false;      // ground.hpp has the jet
+    std::uint32_t slot_tick = 0;  // on which tick of a tenth of a second it decides
+    std::uint64_t data = 0;       // PilotData::fingerprint it flies with
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
@@ -68,7 +68,7 @@ struct Pilot {
         v("arrived", s.arrived);
         v("held_throttle", s.held_throttle);
         v("recovering", s.recovering);
-        v("turn", s.turn);
+        v("slot_tick", s.slot_tick);
         v("data", s.data);
     }
 };
@@ -84,6 +84,7 @@ struct PilotData {
     double throttle_gain = 0.0;      // for each m/s too slow
     double throttle_integral = 0.0;  // the same for each second of it
     double throttle_damping = 0.0;   // less for each m/s^2 it speeds up
+    double brake_at = 0.0;           // m/s too fast: speed brake
     double slowest = 0.0;            // m/s, calibrated airspeed
     double climb_none = 0.0;         // g it could pull: with so few no climb
     double climb_full = 0.0;         // and with so many the steepest
@@ -95,7 +96,7 @@ struct PilotData {
     double route_cut = 0.0;          // m, how far from a steerpoint a turn may pass
     double route_roll = 0.0;         // s, by which a turn begins earlier, to roll into it
     double circle_bank = 0.0;        // rad
-    FormationData formation;
+    FollowData follow;
     TrafficData traffic;
     GroundData ground;
     std::uint64_t fingerprint = 0;  // of every value in the files
