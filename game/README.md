@@ -25,12 +25,15 @@ writes search tracks into the platform's track table
 next; the FCR page and HUD draw from the tracks.
 
 `ai/` is the AI pilots. Ten times a second each decides where its jet should go and how fast
-(`pilot.hpp`): it holds a track, an altitude and a speed, or flies the route in its own navigation
-computer and over the ground that is in the way. `steer.hpp` makes a lift direction and a load
+(`pilot.hpp`): it holds a track, an altitude and a speed, flies the route in its own navigation
+computer and over the ground that is in the way, or follows a lead in its place of a formation
+(`formation.hpp`; the places are in `data/ai/formations.csv`). `traffic.hpp` keeps it apart from
+other aircraft. `steer.hpp` makes a lift direction and a load
 factor of that, and `ground.hpp` takes the jet if it would come too close to the ground. From there
 `flight/manoeuvre.hpp` takes them to the stick of an F-16 with the same flight model as the
 player's. `viper_ai_bench` (`tests/ai`) flies them without a window and says how well; `--acmi
-PREFIX` writes what it flew for Tacview. After a change of the flight model its check of
+PREFIX` writes what it flew for Tacview, `--only PART`
+and `--flight NAME` fly some of it. After a change of the flight model its check of
 `data/ai/f16_load.csv` may fail: `viper_ai_bench --measure` writes that file anew.
 
 `testbed/` (M2) is a stand-in world for the engine: 1,000 dummy aircraft

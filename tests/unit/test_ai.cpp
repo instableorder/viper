@@ -2,10 +2,12 @@
 // with. How well they fly is viper_ai_bench's business.
 #include "test_harness.hpp"
 
+#include <viper/ai/formation.hpp>
 #include <viper/ai/ground.hpp>
 #include <viper/ai/leg.hpp>
 #include <viper/ai/pilot.hpp>
 #include <viper/ai/steer.hpp>
+#include <viper/ai/traffic.hpp>
 #include <viper/avionics/navigation.hpp>
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
@@ -21,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <stdexcept>
 
 namespace ai = viper::ai;
 namespace av = viper::avionics;
@@ -309,4 +312,70 @@ VIPER_TEST("ai pilots: take turns, and only an F-16 has a flight model of one") 
     CHECK(flight.jet(flight.player()) == &flight.jet());
     CHECK(flight.jet({}) == nullptr);
     CHECK(flight.jet({999}) == nullptr);
+}
+
+namespace {
+
+ai::FormationData formation_data() {
+    return ai::PilotData::load(std::filesystem::path(VIPER_DATA_DIR) / "ai").formation;
+}
+
+}  // namespace
+
+VIPER_TEST(
+    "formation: the place turns with the lead, and moves over when he turns hard towards it") {
+    const ai::FormationData d = formation_data();
+    const ai::Slot slot{.back = 800.0, .right = 800.0, .below = 0.0};
+    ai::Motion lead{.velocity = kNorth * 220.0};
+    const ai::Motion straight = ai::place_of(lead, slot, kUp, d);
+    CHECK(near(sim::dot(straight.ecef, kNorth), -800.0) &&
+          near(sim::dot(straight.ecef, kEast), 800.0));
+    CHECK(sim::norm(straight.velocity - lead.velocity) < 1e-9);
+
+    // Gently to the left: on the outside one has to be faster.
+    lead.acceleration = kEast * -3.0;
+    CHECK(sim::norm(ai::place_of(lead, slot, kUp, d).velocity) > 225.0);
+    // Hard to the right, 4 g: now on the left of his path, nearer to it.
+    lead.acceleration = kEast * 38.0;
+    const ai::Motion crossed = ai::place_of(lead, slot, kUp, d);
+    const double radius = 220.0 * 220.0 / 38.0;
+    const double from_middle = sim::norm(crossed.ecef - kEast * radius);
+    CHECK(from_middle > radius && from_middle < radius + 300.0);
+    // Straight up it is behind him.
+    lead = {.velocity = kUp * 200.0};
+    CHECK(near(sim::dot(ai::place_of(lead, slot, kUp, d).ecef, kUp), -800.0));
+}
+
+VIPER_TEST("formation: the file says who flies where, and mistakes in it are refused") {
+    const std::filesystem::path file =
+        std::filesystem::path(VIPER_DATA_DIR) / "ai" / "formations.csv";
+    const ai::Formation wedge = ai::load_formation(file, "wedge");
+    CHECK(wedge[0].follows == 1 && wedge[1].follows == 1 && wedge[2].follows == 3);
+    CHECK(wedge[0].slot.right < 0.0 && wedge[1].slot.right > 0.0);
+    CHECK(near(ai::from_first(wedge, 4).right, 2.0 * wedge[1].slot.right));
+    bool refused = false;
+    try {
+        (void)ai::load_formation(file, "no such");
+    } catch (const std::runtime_error&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
+VIPER_TEST(
+    "traffic: who sits beside another is left alone, who will hit them gets out of the way") {
+    const ai::TrafficData d =
+        ai::PilotData::load(std::filesystem::path(VIPER_DATA_DIR) / "ai").traffic;
+    const ai::Motion me{.velocity = kNorth * 220.0};
+    fl::Manoeuvre m;
+    const ai::Motion beside{.ecef = kEast * 30.0, .velocity = kNorth * 220.0};
+    CHECK(!ai::keep_apart(m, me, {&beside, 1}, kUp, d));
+    const ai::Motion past{.ecef = kNorth * 1500.0 + kEast * 400.0, .velocity = kNorth * -220.0};
+    CHECK(!ai::keep_apart(m, me, {&past, 1}, kUp, d));
+    const ai::Motion crossing{.ecef = kNorth * 600.0 + kEast * 560.0, .velocity = kEast * -200.0};
+    CHECK(ai::keep_apart(m, me, {&crossing, 1}, kUp, d));
+    CHECK(m.load > 1.0);
+    const ai::Motion ahead{.ecef = kNorth * 900.0, .velocity = kNorth * -220.0};
+    CHECK(ai::keep_apart(m, me, {&ahead, 1}, kUp, d));
+    CHECK(sim::dot(m.lift, kEast) > 0.3);  // to the right
 }

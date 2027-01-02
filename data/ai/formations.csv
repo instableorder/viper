@@ -1,0 +1,5 @@
+# formations: where the wingmen fly, by the name of the formation (game/ai/formation.hpp): number 2, 3 and 4, whom each of them follows, and how many feet behind, to the right of and below that one. 3 and 4 are an element: 4 follows 3. Distances are ours, about what open literature gives for a wedge: 45 degrees behind, 4,000 ft away, 2 on the left and the element on the right. Edit freely; read when the world is made.
+formation,number,follows,back,right,below
+wedge,2,1,2830,-2830,0
+wedge,3,1,2830,2830,0
+wedge,4,3,2830,2830,0

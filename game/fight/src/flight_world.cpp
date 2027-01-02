@@ -8,17 +8,17 @@
 #include <viper/world/components.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 
 namespace viper::fight {
 
 namespace {
 
 constexpr double kRadPerDeg = 0.017453292519943295;
-constexpr double kWingmanRight = 300.0;   // m
-constexpr double kWingmanBehind = 150.0;  // m
 
 void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start,
-                   const mission::Route& route) {
+                   const mission::Route& route, const std::filesystem::path& data) {
     if (start.wingmen <= 0) {
         return;
     }
@@ -36,14 +36,23 @@ void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start,
     const double east = core::dm::sin(heading);
     const sim::Vec3 ahead = ned.north * north + ned.east * east;
     const sim::Vec3 right = ned.east * north - ned.north * east;
-    for (int i = 1; i <= std::min(start.wingmen, kMostWingmen); ++i) {
-        const sim::geo::Geodetic place = sim::geo::to_geodetic(
-            from + (right * kWingmanRight - ahead * kWingmanBehind) * static_cast<double>(i));
-        flight::Spawn spawn = start.spawn;  // the height, too: the Earth is flat enough here
+    const ai::Formation formation = ai::load_formation(data / "ai" / "formations.csv", "wedge");
+    std::array<sim::SimId, ai::kMostInFlight> flight{flying.session.flight.player()};
+    for (int number = 2; number <= 1 + std::min(start.wingmen, kMostWingmen); ++number) {
+        const ai::Slot from_lead = ai::from_first(formation, number);
+        const sim::geo::Geodetic place =
+            sim::geo::to_geodetic(from + right * from_lead.right - ahead * from_lead.back);
+        flight::Spawn spawn = start.spawn;
         spawn.lat_deg = place.latitude.si() / kRadPerDeg;
         spawn.lon_deg = place.longitude.si() / kRadPerDeg;
+        spawn.altitude -= from_lead.below;
         const sim::Entity jet = flying.pilots.spawn(world, spawn);
-        flying.pilots.fly_route(world, jet, route, start.steerpoint.value_or(1), kWingmanRight * i);
+        // The route is for when there is nobody to follow any more.
+        flying.pilots.fly_route(world, jet, route, start.steerpoint.value_or(1), from_lead.right);
+        const ai::Member& member = formation[static_cast<std::size_t>(number - 2)];
+        flying.pilots.follow(world, jet, flight[static_cast<std::size_t>(member.follows - 1)],
+                             member.slot);
+        flight[static_cast<std::size_t>(number - 1)] = ecs.sim_id(jet);
     }
 }
 
@@ -65,7 +74,7 @@ std::vector<std::uint8_t> start_state(const Start& start, const std::filesystem:
     const mission::Route route =
         mission::with_speeds(start.route, flight::seconds_of_day(start.spawn) - start.flown_s);
     (void)flying.fight.populate(world, start.bandit, route, start.steerpoint);
-    spawn_wingmen(world, flying, start, route);
+    spawn_wingmen(world, flying, start, route, data);
     return sim::save_snapshot(world);
 }
 

@@ -25,6 +25,7 @@ inline constexpr sim::Tick kDecide = sim::kBaseRateHz / 10;  // as often as an A
 struct Options {
     std::filesystem::path data = VIPER_DATA_DIR;
     std::string acmi;
+    std::string flight;  // of the formations only those with this in their name; empty: all
 };
 
 // A world with the player's jet out of the way and room for others.
@@ -87,6 +88,8 @@ inline Frame frame_of(const world::Kinematics& k) {
 [[nodiscard]] bool all_dives(const Options& o);
 // AI pilots on routes (routes.cpp).
 [[nodiscard]] bool all_routes(const Options& o);
+// Wingmen with a lead, and keeping apart (formations.cpp).
+[[nodiscard]] bool all_formations(const Options& o);
 // Measures it anew and writes it. False if the file cannot be written.
 [[nodiscard]] bool write_load_table(const Options& o);
 
