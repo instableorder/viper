@@ -8,7 +8,9 @@
 //
 // Datalink: those of the same flight send where they are, every few seconds, until they are dead.
 //
-// What the flight tells each other is in implied_radio.hpp.
+// What the flight tells each other is in implied_radio.hpp. Who sees one of them go down, or has
+// heard nothing of them for as long as one remembers a contact, knows that they are down, and with
+// that so does the whole flight.
 //
 // Eyes and datalink keep what they found in the jet's track table (sim/track.hpp), as the radar
 // does. Known is made of it anew at each decision, with each aircraft once, from what was sensed
@@ -43,11 +45,14 @@ struct Contact {
     bool friendly = false;      // of the same flight
     // Seen shot down or crashed, or standing on the ground: nobody to follow.
     bool out = false;
+    bool dead = false;  // seen shot down or crashed
 };
 
 struct Known {
     std::vector<Contact> aircraft;
     HeardOfFlight flight;
+    Downed down{};        // of the flight
+    Downed found_down{};  // the same, but found out at this moment and by themselves
     // From the tower, in a world with a runway.
     std::vector<Motion> near_field;  // the aircraft near the runway
     std::optional<Motion> before;    // who takes off before them
@@ -56,6 +61,10 @@ struct Known {
     [[nodiscard]] const Contact* find(sim::SimId who) const noexcept;
     // Null if nothing was heard of them.
     [[nodiscard]] const Said* said_by(sim::SimId who) const noexcept;
+    // Known to be shot down or crashed.
+    [[nodiscard]] bool is_down(sim::SimId who) const noexcept;
+    // Somebody of the flight, by number: null if they are gone or not there.
+    [[nodiscard]] const Contact* mate(int number) const noexcept;
 };
 
 // On the jet's entity, beside ai.Pilot.
@@ -63,11 +72,12 @@ struct Senses {
     static constexpr sim::ComponentId kComponentId = world::component::kSenses;
     static constexpr std::string_view kComponentName = "ai.Senses";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 2;  // 2: heard
+    static constexpr std::uint32_t kVersion = 3;  // 3: down
 
     core::Pcg32 notice;            // one draw for each look at somebody not noticed yet
     std::uint32_t next_track = 1;  // in the jet's track table
     HeardOfFlight heard;
+    Downed down{};
 
     template <typename S, typename V>
     static void fields(S& s, V&& v) {
@@ -82,6 +92,12 @@ struct Senses {
             v("steerpoint", h.said.steerpoint);
             v("lat_deg", h.said.place.lat_deg);
             v("lon_deg", h.said.place.lon_deg);
+            for (auto& down : h.said.down) {
+                v("said_down", down);
+            }
+        }
+        for (auto& down : s.down) {
+            v("down", down);
         }
     }
 };

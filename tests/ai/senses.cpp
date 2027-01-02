@@ -4,6 +4,7 @@
 
 #include <viper/ai/pilot.hpp>
 #include <viper/core/dmath.hpp>
+#include <viper/mission/route.hpp>
 #include <viper/terrain/service.hpp>
 #include <viper/terrain/theatre.hpp>
 
@@ -147,6 +148,93 @@ Report lead_is_shot_down(const Options& o, const ai::Formation& wedge) {
     return report;
 }
 
+// Number 1 is shot down in sight of all, and a minute and a half later number 3, who leads by then.
+Report leads_are_shot_down(const Options& o, const ai::Formation& wedge) {
+    constexpr double kFirst = 10.0;  // s
+    constexpr double kSecond = 100.0;
+    constexpr double kEnds = 190.0;
+    Range range(o);
+    sim::Ecs& ecs = range.world.ecs();
+    mission::Route route(2);
+    for (std::size_t i = 0; i < route.size(); ++i) {
+        route[i].lat_deg = 37.0 + 0.8 * static_cast<double>(i);
+        route[i].lon_deg = -115.5;
+        route[i].altitude_ft = 18'000.0;
+        route[i].speed_kt = 420.0;
+    }
+    std::vector<sim::Entity> jets;
+    for (int number = 1; number <= 4; ++number) {
+        const ai::Slot at = ai::from_first(wedge, number);
+        flight::Spawn spawn;
+        spawn.lat_deg = 36.3 - at.back / 110'990.0;
+        spawn.lon_deg = -115.5 + at.right / 89'600.0;
+        spawn.heading_deg = 0.0;
+        spawn.altitude = 18'000.0 * kFeet;
+        spawn.tas = 420.0 * kKnots;
+        jets.push_back(range.flying.pilots.spawn(range.world, spawn));
+        if (number == 1) {
+            range.flying.pilots.fly_route(range.world, jets[0], route, 1, 0.0);
+            continue;
+        }
+        ai::Pilots::give_route(range.world, jets.back(), route, 1);
+        const ai::Member& member = wedge[static_cast<std::size_t>(number - 2)];
+        range.flying.pilots.follow(range.world, jets.back(),
+                                   ecs.sim_id(jets[static_cast<std::size_t>(member.follows - 1)]),
+                                   member.slot, number);
+    }
+    range.log_to(o.acmi.empty() ? "" : o.acmi + "leads-shot-down.acmi");
+    const ai::FollowData data = ai::PilotData::load(o.data / "ai").follow;
+    const auto dead = [&](sim::Entity e) { return ecs.get<world::Health>(e).dead != 0; };
+    std::array<double, 2> joined{kFirst, kSecond};  // s, the last time somebody was out of place
+    double nearest = 1e9;
+    while (sim::seconds(range.world.tick()) < kEnds) {
+        const double now = sim::seconds(range.world.tick());
+        if (range.world.tick() == static_cast<sim::Tick>(kFirst) * sim::kBaseRateHz) {
+            ecs.get<world::Health>(jets[0]).dead = 1;
+        }
+        if (range.world.tick() == static_cast<sim::Tick>(kSecond) * sim::kBaseRateHz) {
+            ecs.get<world::Health>(jets[2]).dead = 1;
+        }
+        if (range.world.tick() % kDecide == 0) {
+            for (std::size_t i = 0; i < jets.size(); ++i) {
+                if (dead(jets[i])) {
+                    continue;
+                }
+                const world::Kinematics& k = ecs.get<world::Kinematics>(jets[i]);
+                for (std::size_t j = 0; j < jets.size(); ++j) {
+                    if (j != i) {
+                        nearest = std::min(
+                            nearest, sim::norm(k.ecef - ecs.get<world::Kinematics>(jets[j]).ecef));
+                    }
+                }
+                if (i == 0 || ecs.get<ai::Pilot>(jets[i]).task != ai::Task::Follow) {
+                    continue;
+                }
+                const ai::Following& f = ecs.get<ai::Following>(jets[i]);
+                const world::Kinematics& his = ecs.get<world::Kinematics>(ecs.find(f.lead));
+                const ai::Motion place =
+                    ai::place_of(ai::motion_of(his), f.slot, frame_of(his).up, data);
+                if (now > kFirst && sim::norm(place.ecef - k.ecef) > 120.0) {
+                    joined[now > kSecond ? 1 : 0] = now;
+                }
+            }
+        }
+        range.step();
+    }
+    const auto task = [&](std::size_t i) { return ecs.get<ai::Pilot>(jets[i]).task; };
+    Report report{
+        std::format("  leads shot down: behind number 3 after {:.0f} s, behind number 2 after "
+                    "{:.0f}, nearest {:.0f} ft\n",
+                    joined[0] - kFirst, joined[1] - kSecond, nearest / kFeet)};
+    report.check(task(1) == ai::Task::Route && task(3) == ai::Task::Follow &&
+                     ecs.get<ai::Following>(jets[3]).lead == ecs.sim_id(jets[1]),
+                 "number 2 leads number 4 in the end");
+    report.check(!dead(jets[1]) && !dead(jets[3]), "the others live");
+    report.check(joined[0] - kFirst < 75.0 && joined[1] - kSecond < 75.0, "they close up in time");
+    report.check(nearest / kFeet > 300.0, "nobody comes close, also to the one who falls");
+    return report;
+}
+
 }  // namespace
 
 bool all_senses(const Options& o) {
@@ -172,6 +260,10 @@ bool all_senses(const Options& o) {
     if (wanted(o, "shot down")) {
         reports.push_back(
             std::async(std::launch::async, [&o, &wedge] { return lead_is_shot_down(o, wedge); }));
+    }
+    if (wanted(o, "leads")) {
+        reports.push_back(
+            std::async(std::launch::async, [&o, &wedge] { return leads_are_shot_down(o, wedge); }));
     }
     return print(reports);
 }

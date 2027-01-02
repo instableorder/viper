@@ -18,6 +18,7 @@
 #include <viper/world/components.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -164,7 +165,7 @@ void begin_route(Pilot& p, const world::Kinematics& k, double side, const world:
 // Null when there is nobody to follow.
 const Contact* lead_in(const Known& known, const Following& f) {
     const Contact* const lead = known.find(f.lead);
-    return lead != nullptr && !lead->out ? lead : nullptr;
+    return lead != nullptr && !lead->out && !known.is_down(f.lead) ? lead : nullptr;
 }
 
 // An AI lead says so; the player lowers the gear near the runway.
@@ -256,18 +257,6 @@ std::optional<std::uint8_t> told_steerpoint(const Known& known,
     return same ? std::optional{i} : std::nullopt;
 }
 
-// Takes the place of a lead who is gone, if that one followed somebody: who follows whom was
-// briefed, so everybody knows.
-bool follow_next(const sim::Ecs& ecs, Following& f) {
-    const sim::Entity lead = ecs.find(f.lead);
-    if (lead.is_null() || !ecs.has<Following>(lead)) {
-        return false;
-    }
-    const Following& his = ecs.get<Following>(lead);
-    f = {.lead = his.lead, .slot = his.slot};
-    return true;
-}
-
 // One pilot and one decision.
 struct Moment {
     sim::World& world;
@@ -284,8 +273,49 @@ struct Moment {
     const Known& known;
 };
 
+void call(const Moment& t, Word word, int whom = 0) {
+    Call c;
+    c.tick = t.world.tick();
+    c.number = t.p.number;
+    c.word = word;
+    c.whom = whom;
+    say(t.world.ecs(), c);
+}
+
+// Somebody else to follow when the lead is gone. False: it is they who lead now. All of it was
+// briefed, so that nobody has to ask.
+bool next_lead(const Moment& t) {
+    // The place of the lead, if he followed somebody himself.
+    const sim::Ecs& ecs = t.world.ecs();
+    const sim::Entity lead = ecs.find(t.f->lead);
+    if (!lead.is_null() && ecs.has<Following>(lead)) {
+        const Following& his = ecs.get<Following>(lead);
+        const Following in_his_place{.lead = his.lead, .slot = his.slot};
+        if (lead_in(t.known, in_his_place) != nullptr) {
+            *t.f = in_his_place;
+            return true;
+        }
+    }
+    // Number 1 is gone. Number 3 led the other element; the others keep their places.
+    for (const int number : {3, 2, 4}) {
+        if (number == t.p.number) {
+            return false;
+        }
+        if (const Contact* const mate = t.known.mate(number)) {
+            *t.f = {.lead = mate->who, .slot = t.f->slot};
+            return true;
+        }
+    }
+    return false;
+}
+
 // Without a lead: on with the route, or straight on.
-void go_on_alone(const Moment& t) {
+void lead_on(const Moment& t) {
+    const bool followed = std::ranges::any_of(
+        std::array{2, 3, 4}, [&](int number) { return t.known.mate(number) != nullptr; });
+    if (t.f != nullptr && followed) {
+        call(t, Word::Lead);
+    }
     if (t.nav == nullptr) {
         t.p.task = Task::Hold;
         t.p.track = t.now.track;
@@ -295,7 +325,7 @@ void go_on_alone(const Moment& t) {
     }
     t.nav->selected =
         told_steerpoint(t.known, *t.nav).value_or(next_from_here(*t.nav, t.k, t.now, t.data));
-    begin_route(t.p, t.k, t.f != nullptr ? t.f->slot.right : 0.0, t.env);
+    begin_route(t.p, t.k, 0.0, t.env);
 }
 
 // What has changed: the lead is gone or lands, or the route ends at home.
@@ -305,11 +335,9 @@ void change_task(const Moment& t) {
         land_as_lead_does(t.known, *t.f, p, t.m, t.k, *t.field, t.data.runway);
     }
     if (p.task == Task::Follow) {
-        const bool led = t.f != nullptr &&
-                         (lead_in(t.known, *t.f) != nullptr ||
-                          (follow_next(t.world.ecs(), *t.f) && lead_in(t.known, *t.f) != nullptr));
+        const bool led = t.f != nullptr && (lead_in(t.known, *t.f) != nullptr || next_lead(t));
         if (!led) {
-            go_on_alone(t);
+            lead_on(t);
         }
     }
     if (p.task == Task::Route && t.field != nullptr &&
@@ -323,11 +351,7 @@ void follow_lead(const Moment& t) {
     const bool was_blind = t.f->blind;
     look_at_lead(*t.f, lead, t.data.follow);
     if (t.f->blind != was_blind) {
-        Call call;
-        call.tick = t.world.tick();
-        call.number = t.p.number;
-        call.word = t.f->blind ? Word::Blind : Word::Visual;
-        say(t.world.ecs(), call);
+        call(t, t.f->blind ? Word::Blind : Word::Visual);
     }
     const Said* const said = t.known.said_by(t.f->lead);
     follow(*t.f, lead, said != nullptr ? said->number : 1, t.p, t.m, t.k, t.now, t.env, t.data);
@@ -382,6 +406,11 @@ void decide(const Moment& t) {
     Pilot& p = t.p;
     if (t.f != nullptr) {
         call_tally(t);
+    }
+    for (std::size_t i = 0; i < t.known.found_down.size(); ++i) {
+        if (t.known.found_down[i]) {
+            call(t, Word::Down, static_cast<int>(i) + 1);
+        }
     }
     if (p.task == Task::TakeOff && t.field != nullptr) {
         if (take_off(p, t.m, t.k, t.air, *t.field, t.known.before, t.data.runway)) {

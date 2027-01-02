@@ -214,6 +214,8 @@ double most_load(double lead_load, double faster, const Flying& now, const Follo
 // Blind: to a place behind and above where the lead must be.
 Course search(const Contact& contact, int lead_number, const Pilot& p, const world::Kinematics& k,
               const Flying& now, const world::Environment& env, const PilotData& data) {
+    // Each of those who follow the same lead another number, also when he is not the first.
+    const int steps = (p.number - lead_number + kMostInFlight) % kMostInFlight;
     const FollowData& d = data.follow;
     const Motion& lead = contact.motion;
     const auto level = [&now](const sim::Vec3& v) { return v - now.up * sim::dot(v, now.up); };
@@ -227,8 +229,7 @@ Course search(const Contact& contact, int lead_number, const Pilot& p, const wor
         (data.slowest - now.calibrated) * now.speed / std::max(now.calibrated, 1.0);
     return {.track = dm::atan2(sim::dot(wanted, now.ned.east), sim::dot(wanted, now.ned.north)),
             .altitude = sim::geo::to_geodetic(lead.ecef).height.si() -
-                        env.atmosphere().geoid_undulation +
-                        d.blind_above * (p.number - lead_number),
+                        env.atmosphere().geoid_undulation + d.blind_above * steps,
             .steepest = data.route_climb_angle,
             .slow = std::max(sim::norm(wanted) - level_speed(k, now), too_slow)};
 }

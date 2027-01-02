@@ -20,6 +20,8 @@ enum class Word : std::uint8_t {
     Blind = 0,   // I do not see my lead
     Visual = 1,  // I see him again
     Tally = 2,   // I see an enemy
+    Down = 3,    // somebody of the flight is shot down or has crashed
+    Lead = 4,    // I lead now
 };
 
 struct Call {
@@ -30,6 +32,8 @@ struct Call {
     sim::SimId about;
     int clock = 12;  // from the nose of who speaks
     int miles = 0;
+    // Word::Down
+    int whom = 0;  // the number
 };
 
 // One for the world, on an entity of its own.
@@ -37,7 +41,7 @@ struct Radio {
     static constexpr sim::ComponentId kComponentId = world::component::kRadio;
     static constexpr std::string_view kComponentName = "ai.Radio";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    static constexpr std::uint32_t kVersion = 2;  // 2: whom
     static constexpr std::size_t kMost = 8;
 
     std::uint32_t said = 0;           // of `calls`
@@ -53,6 +57,7 @@ struct Radio {
             v("about", c.about);
             v("clock", c.clock);
             v("miles", c.miles);
+            v("whom", c.whom);
         }
     }
 };

@@ -106,7 +106,7 @@ struct FollowData {              // data/ai/f16_pilot.csv, the keys that begin w
     double blind_after = 0.0;    // s without seeing the lead
     double visual_after = 0.0;   // s of seeing him again
     double blind_trail = 0.0;    // m behind him, when blind
-    double blind_above = 0.0;    // m above him, for each number between them
+    double blind_above = 0.0;    // m above him, for each number from his to theirs
     double blind_time = 0.0;     // s, time constant of the way there
     double blind_closure = 0.0;  // m/s, the most on it
 };
