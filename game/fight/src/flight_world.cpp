@@ -17,15 +17,17 @@ namespace {
 
 constexpr double kRadPerDeg = 0.017453292519943295;
 
+// Behind the player on the runway: 2 on the left, 3 on the right, 4 behind 3.
+constexpr std::array<ai::Slot, kMostWingmen> kLineUp{
+    {{.back = 40.0, .right = -15.0}, {.back = 40.0, .right = 15.0}, {.back = 80.0, .right = 15.0}}};
+
 void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start,
                    const mission::Route& route, const std::filesystem::path& data) {
     if (start.wingmen <= 0) {
         return;
     }
-    if (!(start.spawn.altitude > 0.0)) {
-        VIPER_LOG_WARN("fight", "no wingmen: they cannot take off yet, start in the air for them");
-        return;
-    }
+    world.ecs().get<world::Runway>(world.ecs().create<world::Runway>()) = start.runway;
+    const bool on_ground = !(start.spawn.altitude > 0.0);
     const sim::Ecs& ecs = world.ecs();
     const sim::Entity player = ecs.find(flying.session.flight.player());
     const sim::Vec3 from = ecs.get<world::Kinematics>(player).ecef;
@@ -40,18 +42,19 @@ void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start,
     std::array<sim::SimId, ai::kMostInFlight> flight{flying.session.flight.player()};
     for (int number = 2; number <= 1 + std::min(start.wingmen, kMostWingmen); ++number) {
         const ai::Slot from_lead = ai::from_first(formation, number);
+        const ai::Slot& beside =
+            on_ground ? kLineUp[static_cast<std::size_t>(number - 2)] : from_lead;
         const sim::geo::Geodetic place =
-            sim::geo::to_geodetic(from + right * from_lead.right - ahead * from_lead.back);
+            sim::geo::to_geodetic(from + right * beside.right - ahead * beside.back);
         flight::Spawn spawn = start.spawn;
         spawn.lat_deg = place.latitude.si() / kRadPerDeg;
         spawn.lon_deg = place.longitude.si() / kRadPerDeg;
-        spawn.altitude -= from_lead.below;
+        spawn.altitude -= beside.below;
         const sim::Entity jet = flying.pilots.spawn(world, spawn);
-        // For when there is nobody left to follow.
-        flying.pilots.fly_route(world, jet, route, start.steerpoint.value_or(1), from_lead.right);
+        ai::Pilots::give_route(world, jet, route, start.steerpoint.value_or(on_ground ? 2 : 1));
         const ai::Member& member = formation[static_cast<std::size_t>(number - 2)];
         flying.pilots.follow(world, jet, flight[static_cast<std::size_t>(member.follows - 1)],
-                             member.slot);
+                             member.slot, number);
         flight[static_cast<std::size_t>(number - 1)] = ecs.sim_id(jet);
     }
 }

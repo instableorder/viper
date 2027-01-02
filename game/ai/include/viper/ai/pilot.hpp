@@ -6,6 +6,8 @@
 // (avionics/navigation.hpp); follow a lead (formation.hpp). They know their own jet, the ground and
 // how other aircraft move, for now exactly.
 //
+// Take-off and landing are in runway.hpp. A route that ends at the runway ends with a landing.
+//
 // A route is flown straight from steerpoint to steerpoint, in altitude too, with the speed of the
 // leg over the ground. Turns begin early enough to roll out on the next leg, but initial point and
 // target are flown over first. Over the last steerpoint they circle to the left. Where the ground
@@ -14,6 +16,7 @@
 
 #include <viper/ai/formation.hpp>
 #include <viper/ai/ground.hpp>
+#include <viper/ai/runway.hpp>
 #include <viper/ai/traffic.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/mission/route.hpp>
@@ -28,14 +31,14 @@
 
 namespace viper::ai {
 
-enum class Task : std::uint8_t { Hold = 0, Route = 1, Follow = 2 };
+enum class Task : std::uint8_t { Hold = 0, Route = 1, Follow = 2, TakeOff = 3, Land = 4 };
 
 // On the jet's entity, beside its flight::Manoeuvre.
 struct Pilot {
     static constexpr sim::ComponentId kComponentId = world::component::kPilot;
     static constexpr std::string_view kComponentName = "ai.Pilot";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 2;  // 2: recovering, Task::Route
+    static constexpr std::uint32_t kVersion = 3;  // 3: number, phase
 
     Task task = Task::Hold;
     // Task::Hold
@@ -49,6 +52,9 @@ struct Pilot {
     double begin_altitude = 0.0;  // m above mean sea level
     double side = 0.0;            // m
     bool arrived = false;         // at the last steerpoint: circling
+    // Task::TakeOff (`side` metres to the right of the centre line) and Task::Land
+    RunwayPhase phase = RunwayPhase::Wait;
+    int number = 1;  // in the flight: in this order they take off and land
     // Any task
     double held_throttle = 0.0;   // what holds the speed, found while flying
     bool recovering = false;      // ground.hpp has the jet
@@ -66,6 +72,8 @@ struct Pilot {
         v("begin_altitude", s.begin_altitude);
         v("side", s.side);
         v("arrived", s.arrived);
+        v("phase", s.phase);
+        v("number", s.number);
         v("held_throttle", s.held_throttle);
         v("recovering", s.recovering);
         v("slot_tick", s.slot_tick);
@@ -98,6 +106,7 @@ struct PilotData {
     double circle_bank = 0.0;        // rad
     FollowData follow;
     TrafficData traffic;
+    RunwayData runway;
     GroundData ground;
     std::uint64_t fingerprint = 0;  // of every value in the files
 
@@ -116,8 +125,9 @@ public:
     Pilots& operator=(Pilots&&) = delete;
     ~Pilots() = default;
 
-    // An F-16 with a pilot who holds the track, altitude and speed it begins with. Only in the
-    // air: they cannot take off yet.
+    // An F-16 with a pilot who holds the track, altitude and speed it begins with. On the ground it
+    // needs a world::Runway and takes off when those before it have; then it does what follow() or
+    // give_route() say, or holds.
     sim::Entity spawn(sim::World& world, const flight::Spawn& spawn);
 
     // Has a jet made by spawn() fly a route: from where it is to the steerpoint of this number and
@@ -125,10 +135,18 @@ public:
     void fly_route(sim::World& world, sim::Entity jet, const mission::Route& route, int number,
                    double side) const;
 
-    // Has a jet made by spawn() follow a lead. When the lead is gone (shot down, crashed, landed),
-    // it flies the route it was given before, from the steerpoint the lead had selected, or holds
-    // its track without one.
-    void follow(sim::World& world, sim::Entity jet, sim::SimId lead, const Slot& slot) const;
+    // The route without the task: for when there is nobody to follow any more.
+    static void give_route(sim::World& world, sim::Entity jet, const mission::Route& route,
+                           int number);
+
+    // Has a jet made by spawn() follow a lead, as this number of the flight. When the lead is gone
+    // (shot down, crashed), it flies the route it was given before, from the steerpoint the lead
+    // had selected, or holds its track without one. When the lead lands, it lands after them.
+    void follow(sim::World& world, sim::Entity jet, sim::SimId lead, const Slot& slot,
+                int number = 2) const;
+
+    // Has it land on the world's runway. Nothing happens without one.
+    static void land(sim::World& world, sim::Entity jet);
 
 private:
     void think(sim::World& world) const;

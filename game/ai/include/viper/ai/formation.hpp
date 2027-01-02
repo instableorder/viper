@@ -44,11 +44,12 @@ struct Following {
     static constexpr sim::ComponentId kComponentId = world::component::kFollowing;
     static constexpr std::string_view kComponentName = "ai.Following";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 1;
+    static constexpr std::uint32_t kVersion = 2;  // 2: gear_was_up
     static constexpr std::size_t kMostSeen = 10;  // decisions, a second
 
     sim::SimId lead;
     Slot slot;
+    bool gear_was_up = false;                // the lead's, since they follow
     std::uint32_t seen = 0;                  // of `motion`
     std::array<Motion, kMostSeen> motion{};  // the newest last
 
@@ -58,6 +59,7 @@ struct Following {
         v("back", s.slot.back);
         v("right", s.slot.right);
         v("below", s.slot.below);
+        v("gear_was_up", s.gear_was_up);
         v("seen", s.seen);
         for (auto& m : s.motion) {
             v("ecef", m.ecef);

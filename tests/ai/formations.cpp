@@ -36,25 +36,6 @@ double alpha_of(const Range& range, sim::Entity jet) {
         .alpha_deg;
 }
 
-// What one flight has to say. The flights are independent: they fly at the same time and are
-// printed in order.
-struct Report {
-    std::string text;
-    bool ok = true;
-
-    void check(bool good, const std::string& what) {
-        if (!good) {
-            text += "  FAIL " + what + "\n";
-            ok = false;
-        }
-    }
-};
-using Reports = std::vector<std::future<Report>>;
-
-bool wanted(const Options& o, const std::string& name) {
-    return o.flight.empty() || name.find(o.flight) != std::string::npos;
-}
-
 // A lead flown by a script, as a player would: quick hands, no pilot of ours.
 struct Lead {
     double throttle = 0.25;
@@ -464,13 +445,7 @@ bool all_formations(const Options& o) {
                                          [&o, &wedge, seed] { return reckless(o, wedge, seed); }));
         }
     }
-    bool ok = check(!reports.empty(), "--flight is part of no flight's name");
-    for (std::future<Report>& flight : reports) {
-        const Report report = flight.get();
-        std::fputs(report.text.c_str(), stdout);
-        ok &= report.ok;
-    }
-    return ok;
+    return print(reports);
 }
 
 }  // namespace viper::ai_bench

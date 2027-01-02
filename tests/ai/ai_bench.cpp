@@ -334,7 +334,7 @@ int main(int argc, char** argv) {
         bool (*run)(const Options&);
     };
     // tests/CMakeLists.txt has the same list.
-    constexpr std::array<Part, 7> kParts{{
+    constexpr std::array<Part, 8> kParts{{
         {"load", load_table},
         {"dives", all_dives},
         {"manoeuvres", manoeuvres},
@@ -345,6 +345,7 @@ int main(int argc, char** argv) {
          }},
         {"routes", all_routes},
         {"formations", all_formations},
+        {"runways", all_runways},
         {"cost", cost},
     }};
     bool ok = true;

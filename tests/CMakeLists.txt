@@ -362,12 +362,12 @@ add_test(NAME headless_flight_terrain_acmi
           --seconds 5 --acmi ${CMAKE_BINARY_DIR}/flight-test.acmi)
 
 # AI pilots fly the F-16 without a window: numbers, checks and a Tacview file.
-add_executable(viper_ai_bench ai/ai_bench.cpp ai/dives.cpp ai/formations.cpp ai/load_table.cpp ai/routes.cpp)
+add_executable(viper_ai_bench ai/ai_bench.cpp ai/dives.cpp ai/formations.cpp ai/load_table.cpp ai/routes.cpp ai/runways.cpp)
 target_link_libraries(viper_ai_bench PRIVATE viper::terrain viper::fight viper::ai viper::flight viper::sim)
 target_compile_definitions(viper_ai_bench PRIVATE VIPER_DATA_DIR="${PROJECT_SOURCE_DIR}/data")
 viper_target(viper_ai_bench)
 # The parts of kParts in ai_bench.cpp: one that is missing here is not tested.
-foreach(part load dives manoeuvres calm routes formations cost)
+foreach(part load dives manoeuvres calm routes formations runways cost)
   add_test(NAME ai_bench_${part} COMMAND viper_ai_bench --only ${part})
 endforeach()
 # It measures time, which others would take from it.

@@ -12,6 +12,7 @@
 #include <viper/session/session.hpp>
 #include <viper/sim/ground.hpp>
 #include <viper/sim/world.hpp>
+#include <viper/world/runway.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -41,10 +42,11 @@ struct Start {
     double geoid_undulation = 0.0;
     std::optional<Setup> bandit;
     // AI pilots with the same jet, fuel and stores, who follow the player in a wedge
-    // (data/ai/formations.csv) and fly the route when the player is gone. None with a start on the
-    // runway: they cannot take off yet.
+    // (data/ai/formations.csv), take off after them, land after them and fly the route when the
+    // player is gone.
     int wingmen = 0;
-    mission::Route route;  // loaded into the jet; may be empty
+    world::Runway runway = world::kNellis03L;  // for the wingmen
+    mission::Route route;                      // loaded into the jet; may be empty
     // The steerpoint selected at first, from 1. Nullopt: the first, or on the ground, where one
     // stands at that already, the second.
     std::optional<int> steerpoint;
