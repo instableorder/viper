@@ -246,6 +246,28 @@ VIPER_TEST("input: mapper, device identity, take-over and hot-plug") {
     CHECK(!input::Mapper::match(ref, twins).has_value());
 }
 
+VIPER_TEST("input: a key tapped between two reads is seen once, a held one stays down") {
+    constexpr std::size_t kKey = 25;
+    input::Keyboard keyboard;
+    const auto down = [&] { return keyboard.read().down[kKey] != 0; };
+    CHECK(!down());
+    keyboard.press(kKey);
+    keyboard.release(kKey);
+    CHECK(down());
+    CHECK(!down());
+
+    keyboard.press(kKey);
+    CHECK(down() && down());
+    keyboard.release(kKey);
+    CHECK(!down());
+
+    // Tapped, and pressed again at once: it is held.
+    keyboard.press(kKey);
+    keyboard.release(kKey);
+    keyboard.press(kKey);
+    CHECK(down() && down());
+}
+
 VIPER_TEST("input: the keyboard goes on from where a new flight has the controls") {
     input::Bindings b;
     std::vector<input::ParseError> errors;

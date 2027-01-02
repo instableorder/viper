@@ -2203,7 +2203,7 @@ int main(int argc, char** argv) {
             const auto connected = devices->connected();
             mapper->attach(connected);
         }
-        mapper->update(dt, devices->keyboard(), frame);
+        mapper->update(dt, devices->read_keyboard(), frame);
         for (const input::ActionEdge& e : frame.edges) {
             if (!e.pressed) {
                 continue;
@@ -2777,6 +2777,8 @@ int main(int argc, char** argv) {
             if (chase_step && (chase.on() || !view.free)) {
                 view.centre();
                 chase.step(jet_now.entities, jet_now.player.id.value, *chase_step);
+                VIPER_LOG_INFO("app", "view: {}",
+                               chase.on() ? "behind another aircraft" : "cockpit");
                 view.free.reset();
             }
             chase_step.reset();
