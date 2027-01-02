@@ -1,0 +1,72 @@
+// Taking off and landing (runway.cpp): what the pilot tells the hands, ten times a second.
+//
+// Take-off: wait on the runway until the one before is gone, roll, rotate, climb straight ahead.
+// Whose lead breaks off waits again, or brakes if still slow.
+//
+// Landing: circle beside the beginning of the final, one above the other, until it is their turn.
+// Straight in on the glide path, flare, roll to the far end and stand there, on alternating sides.
+// Who is not where they should be at the decision height, or sees somebody on the runway, goes
+// around. Another pattern would only have to lead to the same final.
+//
+// Whose turn it is is not stored: the aircraft on the runway and on the final tell.
+#pragma once
+
+#include <viper/fm/f16.hpp>
+
+#include <cstdint>
+#include <map>
+#include <string>
+
+namespace viper::ai {
+
+enum class RunwayPhase : std::uint8_t {
+    Wait = 0,
+    Roll = 1,
+    ClimbOut = 2,  // after the take-off or a missed approach
+    Circle = 3,
+    Final = 4,
+    Flare = 5,
+    RollOut = 6,  // until they stand
+};
+
+// data/ai/f16_pilot.csv, the keys that begin with takeoff_ and land_; SI units, angles in radians.
+struct RunwayData {
+    double gap = 0.0;        // m the one before has to be ahead,
+    double gap_speed = 0.0;  // m/s and as fast as this, if not in the air already
+    double reject = 0.0;     // m/s: up to here they brake when the one before stops
+    double throttle = 0.0;   // for the take-off, as fm::Controls
+    double rotate = 0.0;     // m/s calibrated
+    double rotate_pitch = 0.0;
+    double gear_up = 0.0;  // m above the runway
+    double done = 0.0;     // m above it: from here on they fly as usual
+
+    double circle_back = 0.0;    // m before the threshold, the middle of the circle
+    double circle_height = 0.0;  // m above the runway, the lowest
+    double circle_step = 0.0;    // m, the next above it
+    double circle_bank = 0.0;
+    double circle_speed = 0.0;  // m/s calibrated
+    double spacing = 0.0;       // m before the threshold: the one before is nearer than this
+    double clear = 0.0;         // m behind the threshold: on the runway before this is in the way
+    double glide = 0.0;         // the angle
+    double touch = 0.0;         // m behind the threshold, where the glide path ends
+    double speed = 0.0;         // m/s calibrated on the final, at speed_mass
+    double speed_mass = 0.0;    // kg
+    double slow_from = 0.0;     // m before the threshold: begin to slow down, gear down
+    double slow_to = 0.0;       // m before it: as slow as the final needs
+    double decide = 0.0;        // m above the runway
+    double off_across = 0.0;    // m, and farther off than this they go around
+    double off_speed = 0.0;     // m/s, the same
+    double flare = 0.0;         // m above the ground
+    double sink = 0.0;          // m/s at touchdown
+    double taxi = 0.0;          // m/s on the way to the far end
+    double side = 0.0;          // m from the centre line, where they roll and stand
+    double stand = 0.0;         // m before the far end, the first
+    double stand_step = 0.0;    // m, and the next behind them
+
+    double leave = 0.0;         // m from the threshold and
+    double leave_height = 0.0;  // m above the runway: a lead who lowers the gear there, lands
+
+    static RunwayData load(const std::map<std::string, double>& pilot);
+};
+
+}  // namespace viper::ai

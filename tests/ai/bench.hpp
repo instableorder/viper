@@ -11,8 +11,10 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace viper::ai_bench {
 
@@ -34,13 +36,14 @@ struct Range {
     fight::FlightWorld flying;
     std::unique_ptr<fight::AcmiLog> acmi;
 
-    explicit Range(const Options& o, double wind_kt = 0.0, const sim::Ground* ground = nullptr)
+    explicit Range(const Options& o, double wind_kt = 0.0, const sim::Ground* ground = nullptr,
+                   double wind_from_deg = 270.0)
         : flying(world, o.data, ground) {
         flight::Spawn player;
         player.altitude = 9000.0;
         player.tas = 230.0;
         player.lat_deg = 37.5;
-        player.wind_from_deg = 270.0;
+        player.wind_from_deg = wind_from_deg;
         player.wind_kt = wind_kt;
         flying.session.flight.populate(world, player);
         (void)flying.fight.populate(world);
@@ -80,6 +83,36 @@ inline Frame frame_of(const world::Kinematics& k) {
     return {up, path, sim::normalized(sim::cross(path, up))};
 }
 
+// What one flight has to say. The flights are independent: they fly at the same time and are
+// printed in order.
+struct Report {
+    std::string text;
+    bool ok = true;
+
+    void check(bool good, const std::string& what) {
+        if (!good) {
+            text += "  FAIL " + what + "\n";
+            ok = false;
+        }
+    }
+};
+using Reports = std::vector<std::future<Report>>;
+
+inline bool wanted(const Options& o, const std::string& name) {
+    return o.flight.empty() || name.find(o.flight) != std::string::npos;
+}
+
+// What they say, in order; false if a check failed or there was no flight.
+inline bool print(Reports& reports) {
+    bool ok = check(!reports.empty(), "--flight is part of no flight's name");
+    for (std::future<Report>& flight : reports) {
+        const Report report = flight.get();
+        std::fputs(report.text.c_str(), stdout);
+        ok &= report.ok;
+    }
+    return ok;
+}
+
 // The parts; each prints what it measured and returns whether its checks passed.
 
 // The table data/ai/f16_load.csv against the flight model.
@@ -90,6 +123,8 @@ inline Frame frame_of(const world::Kinematics& k) {
 [[nodiscard]] bool all_routes(const Options& o);
 // Wingmen with a lead, and keeping apart (formations.cpp).
 [[nodiscard]] bool all_formations(const Options& o);
+// Taking off and landing (runways.cpp).
+[[nodiscard]] bool all_runways(const Options& o);
 // Measures it anew and writes it. False if the file cannot be written.
 [[nodiscard]] bool write_load_table(const Options& o);
 

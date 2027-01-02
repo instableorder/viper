@@ -87,13 +87,92 @@ HandsData HandsData::load(const std::filesystem::path& csv, const fm::F16FlcsDat
     d.load_integral = fm::constant(c, "stick_load_integral");
     d.load_held_most = fm::constant(c, "stick_load_held_most");
     d.alpha_limit = fm::constant(c, "stick_alpha_limit");
+    d.runway_bank = fm::constant(c, "stick_runway_bank");
+    d.runway_wheels_bank = fm::constant(c, "stick_runway_wheels_bank");
+    d.runway_roll_damping = fm::constant(c, "stick_runway_roll_damping");
+    d.runway_climb = fm::constant(c, "stick_runway_climb");
+    d.runway_flare = fm::constant(c, "stick_runway_flare");
+    d.runway_climb_hold = fm::constant(c, "stick_runway_climb_hold");
+    d.runway_pitch = fm::constant(c, "stick_runway_pitch");
+    d.runway_pitch_damping = fm::constant(c, "stick_runway_pitch_damping");
+    d.runway_across = fm::constant(c, "stick_runway_across");
+    d.runway_track = fm::constant(c, "stick_runway_track");
+    d.runway_heading = fm::constant(c, "stick_runway_heading");
     d.pitch_gradient = flcs.pitch_gradient;
     d.roll_gradient = flcs.roll_gradient;
     return d;
 }
 
+namespace {
+
+// Past the breakout of the stick's gradient, which would swallow small corrections.
+double past(double stick, double aft, double forward) noexcept {
+    return stick > 0.0   ? aft + stick * (1.0 - aft)
+           : stick < 0.0 ? -forward + stick * (1.0 - forward)
+                         : 0.0;
+}
+
+double pitch_stick(Manoeuvre& m, const HandsData& h, const fm::FlightData& air,
+                   double dt) noexcept {
+    constexpr double kMostHeld = 0.3;
+    constexpr double kForward = -0.5;
+    constexpr double kAft = 0.9;
+    const double damping = h.runway_pitch_damping * air.rates_dps.y;
+    if (m.hold_pitch) {
+        const double off = (m.pitch - air.pitch) * kDegPerRad;
+        return std::clamp(off * h.runway_pitch - damping, kForward, kAft);
+    }
+    const double speed = std::max(air.ground_speed, 30.0);
+    const auto path = [speed](double climb) {
+        return core::dm::asin(std::clamp(climb / speed, -0.5, 0.5)) * kDegPerRad;
+    };
+    const double off = path(m.climb) - path(air.vertical_speed);
+    m.held_pitch = std::clamp(
+        m.held_pitch + (m.climb - air.vertical_speed) * h.runway_climb_hold * dt, 0.0, kMostHeld);
+    return std::clamp(m.held_pitch + off * (m.flare ? h.runway_flare : h.runway_climb) - damping,
+                      kForward, kAft);
+}
+
+Stick follow_runway(Manoeuvre& m, const HandsData& h, const fm::BodyState& jet,
+                    const fm::FlightData& air, double dt) noexcept {
+    const bool on_wheels = air.weight_on_wheels;
+    const double wrong = ((on_wheels ? 0.0 : m.bank) - air.roll) * kDegPerRad;
+    const double roll = std::clamp(wrong * (on_wheels ? h.runway_wheels_bank : h.runway_bank) -
+                                       air.rates_dps.x * h.runway_roll_damping,
+                                   -1.0, 1.0);
+
+    Stick stick;
+    stick.pitch = past(pitch_stick(m, h, air, dt), 9.0 / fm::F16Flcs::kPitchForceAft,
+                       9.0 / fm::F16Flcs::kPitchForceFwd);
+    constexpr double kRollBreakout = fm::F16Flcs::kRollBreakout / fm::F16Flcs::kRollForce;
+    stick.roll = past(roll, kRollBreakout, kRollBreakout);
+    if (on_wheels) {
+        const sim::geo::NedFrame ned =
+            sim::geo::ned_frame(sim::radians(air.latitude), sim::radians(air.longitude));
+        const sim::Vec3 right = sim::cross(ned.down, m.line_along);
+        const auto off_line = [&](const sim::Vec3& direction) {
+            return core::dm::atan2(sim::dot(direction, right),
+                                   std::max(sim::dot(direction, m.line_along), 0.1)) *
+                   kDegPerRad;
+        };
+        constexpr double kCreeping = 10.0;  // m/s; slower, the track means little
+        const double across = sim::dot(jet.position - m.line_from, right);
+        const double track = off_line(jet.velocity + m.line_along * kCreeping);
+        const double heading = off_line(sim::rotate(jet.attitude, {1.0, 0.0, 0.0}));
+        stick.yaw = std::clamp(
+            -across * h.runway_across - track * h.runway_track - heading * h.runway_heading, -1.0,
+            1.0);
+    }
+    return stick;
+}
+
+}  // namespace
+
 Stick follow(Manoeuvre& m, const HandsData& hands, const fm::BodyState& jet,
              const fm::FlightData& air, double dt) noexcept {
+    if (m.way == Way::Runway) {
+        return follow_runway(m, hands, jet, air, dt);
+    }
     const double speed = sim::norm(jet.velocity);
     if (speed < 1.0) {
         return {};

@@ -20,6 +20,7 @@
 #include <viper/world/components.hpp>
 #include <viper/world/decoys.hpp>
 #include <viper/world/ids.hpp>
+#include <viper/world/runway.hpp>
 
 #include <algorithm>
 #include <array>
@@ -355,15 +356,104 @@ VIPER_TEST("flight world: a flight with wingmen starts again the same") {
     CHECK(again.world.state_hash() == game.world.state_hash());
 }
 
-VIPER_TEST("flight world: no wingmen on the runway, and none left from the last flight") {
+namespace {
+
+// On 03L, or `before` metres before it on the final, `height` metres above it.
+fi::Start at_nellis(double along, double height = 0.0) {
+    const viper::world::RunwayLine line{viper::world::kNellis03L};
+    const sim::geo::Geodetic at = sim::geo::to_geodetic(line.ecef_of({along, 0.0}));
+    constexpr double kDegPerRad = 57.29577951308232;
+    fi::Start start;
+    start.seed = 3;
+    start.wingmen = 3;
+    start.spawn.lat_deg = at.latitude.si() * kDegPerRad;
+    start.spawn.lon_deg = at.longitude.si() * kDegPerRad;
+    start.spawn.heading_deg = line.heading * kDegPerRad;
+    if (height > 0.0) {
+        start.spawn.altitude = start.spawn.elevation + height;
+        start.spawn.tas = 150.0;
+    }
+    return start;
+}
+
+std::array<viper::ai::Task, 3> tasks_of(const Game& game) {
+    std::array<viper::ai::Task, 3> all{};
+    const auto& ecs = game.world.ecs();
+    const std::vector<sim::Entity> wingmen = ecs.entities(sim::mask_of<viper::ai::Following>());
+    for (std::size_t i = 0; i < std::min(all.size(), wingmen.size()); ++i) {
+        all[i] = ecs.get<viper::ai::Pilot>(wingmen[i]).task;
+    }
+    return all;
+}
+
+// A state saved now goes on as this flight does.
+void check_goes_on_the_same(Game& game) {
+    Game saved;
+    CHECK(saved.load(sim::save_snapshot(game.world)));
+    game.fly(5);
+    saved.fly(5);
+    CHECK(saved.world.state_hash() == game.world.state_hash());
+}
+
+}  // namespace
+
+VIPER_TEST("flight world: wingmen on the runway wait behind the player until he goes") {
+    using viper::ai::RunwayPhase;
+    using viper::ai::Task;
+    Game game;
+    CHECK(game.load(state_of(at_nellis(100.0))));
+    const auto& ecs = game.world.ecs();
+    const std::vector<sim::Entity> wingmen = ecs.entities(sim::mask_of<viper::ai::Following>());
+    CHECK(wingmen.size() == 3);
+    const viper::world::RunwayLine line{viper::world::kNellis03L};
+    const auto at = [&](std::size_t i) {
+        return line.where(ecs.get<viper::world::Kinematics>(wingmen[i]).ecef);
+    };
+    const auto phase = [&](std::size_t i) { return ecs.get<viper::ai::Pilot>(wingmen[i]).phase; };
+    game.world.run_until(sim::Tick{5} * sim::kBaseRateHz);
+    CHECK(tasks_of(game) == (std::array{Task::TakeOff, Task::TakeOff, Task::TakeOff}));
+    CHECK(std::abs(at(0).along - 60.0) < 2.0 && std::abs(at(0).across + 15.0) < 1.0);
+    CHECK(std::abs(at(2).along - 20.0) < 2.0 && std::abs(at(2).across - 15.0) < 1.0);
+
+    game.fly(16);  // he rolls
+    CHECK(phase(0) == RunwayPhase::Roll && phase(1) == RunwayPhase::Wait);
+    check_goes_on_the_same(game);
+}
+
+VIPER_TEST("flight world: near the runway wingmen leave a player who lowers the gear, and return") {
+    using viper::ai::Task;
+    constexpr std::array kFollow{Task::Follow, Task::Follow, Task::Follow};
+    constexpr std::array kLand{Task::Land, Task::Land, Task::Land};
+    const auto gear = [](Game& game, std::uint32_t handle) {
+        CHECK(game.world.submit({game.world.tick(), fl::command::kAction, handle, 1.0}));
+    };
+    Game near_it;
+    CHECK(near_it.load(state_of(at_nellis(-12'000.0, 900.0))));
+    near_it.fly(2);
+    CHECK(tasks_of(near_it) == kFollow);
+    gear(near_it, fl::action::kGearDown);
+    near_it.fly(1);
+    CHECK(tasks_of(near_it) == kLand);
+    check_goes_on_the_same(near_it);
+    gear(near_it, fl::action::kGearUp);
+    near_it.fly(1);
+    CHECK(tasks_of(near_it) == kFollow);
+
+    Game far_away;
+    CHECK(far_away.load(state_of(at_nellis(-25'000.0, 900.0))));
+    far_away.fly(2);
+    gear(far_away, fl::action::kGearDown);
+    far_away.fly(1);
+    CHECK(tasks_of(far_away) == kFollow);
+}
+
+VIPER_TEST("flight world: no wingman is left from the last flight") {
     fi::Start air = intercept();
     air.wingmen = 3;
     Game game;
     CHECK(game.load(state_of(air)));
     game.fly(1);
-    fi::Start runway = on_the_runway();
-    runway.wingmen = 1;
-    CHECK(game.load(state_of(runway)));
+    CHECK(game.load(state_of(on_the_runway())));
     CHECK(game.count(fl::kind::kF16, fl::kind::kF16) == 1);
     game.fly(1);
 

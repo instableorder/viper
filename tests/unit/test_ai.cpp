@@ -17,6 +17,7 @@
 #include <viper/sim/snapshot.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/world/components.hpp>
+#include <viper/world/runway.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -108,7 +109,7 @@ VIPER_TEST("ai pilot: holds what it began with, above the sea and through the wi
     CHECK(near(p.speed, 220.0, 0.01));
 }
 
-VIPER_TEST("ai pilot: cannot begin on the ground") {
+VIPER_TEST("ai pilot: cannot begin on the ground without a runway") {
     Game game;
     game.flying.session.flight.populate(game.world, {});
     CHECK(game.flying.pilots.spawn(game.world, {}).is_null());
@@ -313,6 +314,39 @@ VIPER_TEST("ai pilots: take turns, and only an F-16 has a flight model of one") 
     CHECK(flight.jet(flight.player()) == &flight.jet());
     CHECK(flight.jet({}) == nullptr);
     CHECK(flight.jet({999}) == nullptr);
+}
+
+VIPER_TEST("runway line: along, across and back, and it points the way one lands") {
+    const viper::world::RunwayLine line{viper::world::kNellis03L};
+    CHECK(near(line.length, 3084.0, 5.0));
+    CHECK(near(line.heading / 0.017453292519943295, 41.0, 2.0));
+    const viper::world::OnRunway at = line.where(line.ecef_of({1200.0, -15.0}));
+    CHECK(near(at.along, 1200.0, 0.01) && near(at.across, -15.0, 0.01));
+}
+
+VIPER_TEST("ai pilot: a route that ends at the runway ends with a landing, another does not") {
+    Game game;
+    game.flying.session.flight.populate(game.world, in_the_air());
+    sim::Ecs& ecs = game.world.ecs();
+    ecs.get<viper::world::Runway>(ecs.create<viper::world::Runway>()) = viper::world::kNellis03L;
+    fl::Spawn spawn = in_the_air();
+    spawn.lat_deg = 36.0;
+    spawn.lon_deg = -115.3;
+    spawn.altitude = 3000.0;
+    const auto flies_to = [&](double lat, double lon) {
+        viper::mission::Route route(1);
+        route[0].lat_deg = lat;
+        route[0].lon_deg = lon;
+        route[0].altitude_ft = 9000.0;
+        const sim::Entity jet = game.flying.pilots.spawn(game.world, spawn);
+        game.flying.pilots.fly_route(game.world, jet, route, 1, 0.0);
+        return jet;
+    };
+    const sim::Entity home = flies_to(36.23, -115.04);
+    const sim::Entity away = flies_to(36.9, -115.04);
+    game.world.run_until(sim::Tick{120} * sim::kBaseRateHz);
+    CHECK(ecs.get<ai::Pilot>(home).task == ai::Task::Land);
+    CHECK(ecs.get<ai::Pilot>(away).task == ai::Task::Route);
 }
 
 namespace {

@@ -991,6 +991,9 @@ void F16Vehicle::step(sim::World& world) {
                 pc.axes[axis::kPitch] = stick.pitch;
                 pc.axes[axis::kRoll] = stick.roll;
                 pc.axes[axis::kThrottle] = m.throttle;
+                pc.axes[axis::kYaw] = stick.yaw;
+                pc.axes[axis::kBrakeLeft] = m.brake;
+                pc.axes[axis::kBrakeRight] = m.brake;
                 pc.pitch_trim = stick.pitch_trim;
                 pc.roll_trim = stick.roll_trim;
                 pc.gear_down = m.gear_down;

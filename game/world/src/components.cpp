@@ -1,6 +1,7 @@
 #include <viper/sim/tick.hpp>
 #include <viper/sim/world.hpp>
 #include <viper/world/components.hpp>
+#include <viper/world/runway.hpp>
 
 namespace viper::world {
 
@@ -12,6 +13,7 @@ void register_components(sim::Ecs& ecs) {
     ecs.register_component<Health>();
     ecs.register_component<Clock>();
     ecs.register_component<Decoy>();
+    ecs.register_component<Runway>();
 }
 
 void register_commands(sim::World& world) {

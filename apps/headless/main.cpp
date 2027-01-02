@@ -34,8 +34,7 @@
 //     --fight               with --world flight: with an AI bandit ahead
 //     --bandit RANGE,ALTITUDE[,BEHAVIOUR]  with --fight: its place and behaviour, as viper
 //                           --bandit
-//     --wingman [N]         with --world flight and --altitude: N AI pilots beside the jet, as
-//                           viper --wingman
+//     --wingman [N]         with --world flight: N AI pilots with the jet, as viper --wingman
 //     --route FILE          with --world flight: load a route (viper/mission/route.hpp) into
 //                           the jet
 //     --check-route FILE    print the legs of a route (viper/mission/route.hpp) and whether the
