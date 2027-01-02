@@ -155,8 +155,7 @@ sim::Vec3 within_reach(const sim::Vec3& wanted, const world::Kinematics& k, cons
     const double most = std::clamp(to_spend / d.follow.climb_ahead, -0.5 * speed, speed);
     const double north = sim::dot(wanted, now.ned.north);
     const double east = sim::dot(wanted, now.ned.east);
-    const double over_ground = climb_for_ground(dm::atan2(east, north), 0.0, k, now,
-                                                std::max(level_size(north, east), 1.0), env, d);
+    const double over_ground = climb_for_ground(dm::atan2(east, north), 0.0, k, now, env, d);
     const double climb = sim::dot(wanted, now.up);
     return wanted +
            now.up * (std::max(std::min(climb, most), std::min(over_ground, std::max(most, 0.0))) -

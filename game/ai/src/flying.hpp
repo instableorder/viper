@@ -47,8 +47,8 @@ struct Flying {
 // turns by `side` (m/s^2, right is positive): straight over what is higher than the jet, and down
 // to what is lower so that it can still level off.
 [[nodiscard]] double climb_for_ground(double wanted, double side, const world::Kinematics& k,
-                                      const Flying& now, double ground_speed,
-                                      const world::Environment& env, const PilotData& d);
+                                      const Flying& now, const world::Environment& env,
+                                      const PilotData& d);
 
 // Throttle and speed brake for a jet `slow` m/s too slow that speeds up by `speeding_up` m/s^2 more
 // than it should. The brake comes out when it is `brake_at` m/s too fast.

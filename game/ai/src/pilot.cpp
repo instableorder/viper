@@ -64,7 +64,7 @@ void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematic
     const double most = steepest * spare * speed;
     const double to_altitude =
         c.climb + climb_to(c.altitude - now.altitude, d.climb_time, d.climb_load);
-    const double over_ground = climb_for_ground(c.track, c.side, k, now, speed, env, d);
+    const double over_ground = climb_for_ground(c.track, c.side, k, now, env, d);
     const double climb = std::clamp(
         std::max(std::min(to_altitude, most), std::min(over_ground, std::max(most, 0.0))) / speed,
         -steepest, steepest);
