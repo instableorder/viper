@@ -121,13 +121,11 @@ Wish wish_of(const Motion& lead, const Motion& place, const sim::Vec3& from, con
         matched += aside / off * std::min(climb_to(off, d.time, d.turn), d.closure);
     }
     // Far: straight to where it will be, faster the farther ahead it is.
-    constexpr double kMostLead = 2.5;  // s
-    constexpr double kCatchUp = 15.0;  // s
-    const double lead_time = std::min(0.25 * distance / now.path_speed, kMostLead);
+    const double lead_time = std::min(0.25 * distance / now.path_speed, d.lead_time);
     const sim::Vec3 to_meeting = missing + place.velocity * lead_time;
     const sim::Vec3 meeting = to_meeting / std::max(sim::norm(to_meeting), 1e-6);
     const sim::Vec3 ahead = lead.velocity / lead_speed;
-    const double faster = std::clamp(sim::dot(missing, ahead) / kCatchUp, -d.closure, d.closure);
+    const double faster = std::clamp(sim::dot(missing, ahead) / d.catch_up, -d.closure, d.closure);
     const double far_speed = lead_speed + faster;
     const double far = std::clamp((distance - d.near) / (d.far - d.near), 0.0, 1.0);
     return {matched * (1.0 - far) + meeting * (far_speed * far), far_speed, far};
@@ -149,12 +147,12 @@ Motion seen_late(const Following& f, double reaction) {
 // comes out.
 sim::Vec3 within_reach(const sim::Vec3& wanted, const world::Kinematics& k, const Flying& now,
                        const world::Environment& env, const PilotData& d) {
-    // After kAhead seconds of the steepest climb, without engine, it can still pull climb_full.
-    constexpr double kAhead = 7.0;  // s
+    // After climb_ahead seconds of the steepest climb, without engine, it can still pull
+    // climb_full.
     const double speed = now.path_speed;
     const double to_spend =
         speed * speed * (1.0 - d.climb_full / std::max(now.most_load, 0.5)) / (2.0 * fm::kG0);
-    const double most = std::clamp(to_spend / kAhead, -0.5 * speed, speed);
+    const double most = std::clamp(to_spend / d.follow.climb_ahead, -0.5 * speed, speed);
     const double north = sim::dot(wanted, now.ned.north);
     const double east = sim::dot(wanted, now.ned.east);
     const double over_ground = climb_for_ground(dm::atan2(east, north), 0.0, k, now,
@@ -180,22 +178,18 @@ sim::Vec3 missing_across(const sim::Vec3& wanted, const Flying& now) {
 
 // The most g to follow with: who pulls hard for every metre has no speed left.
 double most_load(double lead_load, double faster, const Flying& now, const FollowData& d) {
-    constexpr double kForSpeed = 0.08;  // g for each m/s faster than the lead, less if slower
-    constexpr double kLeast = 1.8;      // g, but never less
-    constexpr double kOfMost = 0.9;     // of what the jet can give
-    const double allowed = std::max(lead_load + d.load + faster * kForSpeed, kLeast);
-    return std::min(allowed, kOfMost * now.most_load);
+    const double allowed = std::max(lead_load + d.load + faster * d.load_by_speed, d.load_least);
+    return std::min(allowed, d.load_share * now.most_load);
 }
 
 }  // namespace
 
 void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k,
             const Flying& now, const world::Environment& env, const PilotData& data) {
-    constexpr double kInPlace = 300.0;  // m
     const FollowData& d = data.follow;
     const Motion lead = seen_late(f, d.reaction);
     const Motion place = place_of(lead, f.slot, now.up, d);
-    const bool in_place = sim::norm(place.ecef - k.ecef) < kInPlace;
+    const bool in_place = sim::norm(place.ecef - k.ecef) < d.in_place;
     const double faster = now.path_speed - std::max(sim::norm(lead.velocity), 1.0);
     const double lead_load = sim::norm(lead.acceleration + now.up * fm::kG0) / fm::kG0;
     const bool calm = lead_load < d.calm;
@@ -219,8 +213,7 @@ void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kin
     set_throttle(m, p, std::max(along - now.path_speed, too_slow),
                  now.speeding_up - sim::dot(with_place, now.path),
                  calm ? d.brake_at : data.brake_at, data);
-    constexpr double kFastEnough = 30.0;  // m/s faster than the lead
-    if (lead_load > d.burner && faster < kFastEnough) {
+    if (lead_load > d.burner && faster < d.burner_until) {
         m.throttle = 1.0;
         m.speed_brake = false;
     }

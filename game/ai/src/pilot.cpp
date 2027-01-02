@@ -294,6 +294,14 @@ PilotData PilotData::load(const std::filesystem::path& ai_dir) {
     f.load = fm::constant(c, "follow_load");
     f.reserve = fm::constant(c, "follow_reserve");
     f.burner = fm::constant(c, "follow_burner");
+    f.lead_time = fm::constant(c, "follow_lead_time");
+    f.catch_up = fm::constant(c, "follow_catch_up");
+    f.climb_ahead = fm::constant(c, "follow_climb_ahead");
+    f.load_by_speed = fm::constant(c, "follow_load_by_speed");
+    f.load_least = fm::constant(c, "follow_load_least");
+    f.load_share = fm::constant(c, "follow_load_share");
+    f.in_place = fm::constant(c, "follow_in_place");
+    f.burner_until = fm::constant(c, "follow_burner_until");
     d.traffic = TrafficData::load(c);
     d.ground = GroundData::load(c, ai_dir / "f16_load.csv");
     for (std::size_t i = 0; i < d.ground.most_load.x.size(); ++i) {
