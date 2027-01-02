@@ -245,36 +245,38 @@ VIPER_TEST("flight world: a start brings its seed, air, stores, radar and bandit
     CHECK(game.count(fl::kind::kBandit, fl::kind::kBandit) == 0);
 }
 
-VIPER_TEST("flight world: wingmen begin beside and behind the player, at the same height") {
+VIPER_TEST("flight world: wingmen begin in a wedge, 2 on the left, 3 on the right, 4 follows 3") {
     fi::Start start = intercept();
     start.spawn.heading_deg = 90.0;
-    start.wingmen = 2;
+    start.wingmen = 3;
     Game game;
     CHECK(game.load(state_of(start)));
-    CHECK(game.count(fl::kind::kF16, fl::kind::kF16) == 3);
+    CHECK(game.count(fl::kind::kF16, fl::kind::kF16) == 4);
     const auto& ecs = game.world.ecs();
     const auto motion = [&](sim::Entity e) { return ecs.get<viper::world::Kinematics>(e); };
     const sim::SimId player = game.flying.session.flight.player();
     const viper::world::Kinematics lead = motion(ecs.find(player));
     const sim::geo::Geodetic at = sim::geo::to_geodetic(lead.ecef);
     const sim::geo::NedFrame ned = sim::geo::ned_frame(at.latitude, at.longitude);
-    double n = 1.0;
-    for (const sim::Entity e : ecs.entities(sim::mask_of<viper::ai::Pilot>())) {
-        CHECK(ecs.sim_id(e) != player);
-        const sim::Vec3 away = motion(e).ecef - lead.ecef;
+    constexpr double kAway = 2830.0 * 0.3048;
+    const std::array<std::array<double, 2>, 3> places{{{1.0, -1.0}, {1.0, 1.0}, {2.0, 2.0}}};
+    const std::vector<sim::Entity> wingmen = ecs.entities(sim::mask_of<viper::ai::Following>());
+    CHECK(wingmen.size() == 3);
+    for (std::size_t i = 0; i < wingmen.size(); ++i) {
+        const sim::Vec3 away = motion(wingmen[i]).ecef - lead.ecef;
         // East is ahead, so south is to the right.
-        CHECK(std::abs(sim::dot(away, ned.north) + 300.0 * n) < 1.0);
-        CHECK(std::abs(sim::dot(away, ned.east) + 150.0 * n) < 1.0);
-        CHECK(std::abs(sim::dot(away, ned.down)) < 1.0);
-        CHECK(sim::norm(motion(e).velocity - lead.velocity) < 1.0);
-        n += 1.0;
+        CHECK(std::abs(sim::dot(away, ned.east) + kAway * places[i][0]) < 3.0);
+        CHECK(std::abs(sim::dot(away, ned.north) + kAway * places[i][1]) < 3.0);
+        CHECK(std::abs(sim::dot(away, ned.down)) < 3.0);
+        CHECK(sim::norm(motion(wingmen[i]).velocity - lead.velocity) < 1.0);
+        const sim::SimId whom = ecs.get<viper::ai::Following>(wingmen[i]).lead;
+        CHECK(whom == (i < 2 ? player : ecs.sim_id(wingmen[1])));
     }
-    CHECK(n == 3.0);
 }
 
-VIPER_TEST("flight world: wingmen fly the route from where it is, at the speeds of its timetable") {
+VIPER_TEST("flight world: without their lead wingmen fly the route, from where he was going") {
     fi::Start start = intercept();
-    start.wingmen = 2;
+    start.wingmen = 3;
     for (int i = 0; i < 4; ++i) {
         viper::mission::Steerpoint s;
         s.lat_deg = 36.75 + 0.5 * i;
@@ -290,19 +292,42 @@ VIPER_TEST("flight world: wingmen fly the route from where it is, at the speeds 
 
     Game game;
     CHECK(game.load(state_of(start)));
-    double side = 300.0;
-    for (const sim::Entity e : game.world.ecs().entities(sim::mask_of<viper::ai::Pilot>())) {
-        const viper::ai::Pilot& p = game.world.ecs().get<viper::ai::Pilot>(e);
-        CHECK(p.task == viper::ai::Task::Route);
-        CHECK(p.side == side);
-        side += 300.0;
-        const av::NavigationState* nav = av::Navigation::of(game.world, game.world.ecs().sim_id(e));
+    sim::Ecs& ecs = game.world.ecs();
+    using viper::ai::Task;
+    const std::vector<sim::Entity> wingmen = ecs.entities(sim::mask_of<viper::ai::Following>());
+    CHECK(wingmen.size() == 3);
+    const auto tasks = [&] {
+        std::array<Task, 3> all{};
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            all[i] = ecs.get<viper::ai::Pilot>(wingmen[i]).task;
+        }
+        return all;
+    };
+    for (const sim::Entity e : wingmen) {
+        const av::NavigationState* nav = av::Navigation::of(game.world, ecs.sim_id(e));
         CHECK(nav != nullptr && nav->count == 4 && nav->selected == 2);
         CHECK(nav != nullptr && std::abs(nav->speed_kt[2] - 449.5) < 1.5);
     }
-    CHECK(side == 900.0);
-    const auto to = game.flying.fight.destination(game.world);
-    CHECK(to && to->number == 3);
+    game.fly(1);
+    CHECK(tasks() == (std::array{Task::Follow, Task::Follow, Task::Follow}));
+    CHECK(game.world.submit({game.world.tick(), viper::world::command::kSteerpoint,
+                             viper::world::command::steerpoint::kNext, 1.0}));
+    game.fly(1);
+    const auto die = [&](sim::Entity e) { ecs.get<viper::world::Health>(e).dead = 1; };
+    die(ecs.find(game.flying.session.flight.player()));
+    game.fly(1);
+    CHECK(tasks() == (std::array{Task::Route, Task::Route, Task::Follow}));
+    CHECK(av::Navigation::of(game.world, ecs.sim_id(wingmen[0]))->selected == 3);
+    die(wingmen[1]);  // 4 has nobody left
+    game.fly(1);
+    CHECK(tasks()[2] == Task::Route);
+}
+
+VIPER_TEST("flight world: a flight with wingmen starts again the same") {
+    fi::Start start = intercept();
+    start.wingmen = 3;
+    Game game;
+    CHECK(game.load(state_of(start)));
     game.fly(5);
     Game again;
     CHECK(again.load(state_of(start)));

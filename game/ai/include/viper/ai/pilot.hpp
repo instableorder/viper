@@ -3,8 +3,10 @@
 // the jet's entity takes them to the stick. In between ground.hpp sees to it that the jet stays
 // clear of the ground.
 //
-// Their tasks: to hold a track, an altitude and a speed, or to fly the route in their own
-// navigation computer (avionics/navigation.hpp). They see nothing but their own jet and the ground.
+// Their tasks: to hold a track, an altitude and a speed, to fly the route in their own navigation
+// computer (avionics/navigation.hpp), or to follow a lead (formation.hpp). They see their own jet,
+// the ground and how other aircraft move, for now all of it exactly. traffic.hpp keeps them apart
+// from other aircraft.
 //
 // On a route they fly straight from steerpoint to steerpoint, in altitude too, with the speed of
 // the leg over the ground, and turn early enough to roll out on the next leg. Initial point and
@@ -13,7 +15,9 @@
 // altitude of a task, they go over it (`keep`), long before ground.hpp would take the jet.
 #pragma once
 
+#include <viper/ai/formation.hpp>
 #include <viper/ai/ground.hpp>
+#include <viper/ai/traffic.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/mission/route.hpp>
 #include <viper/sim/ecs.hpp>
@@ -27,7 +31,7 @@
 
 namespace viper::ai {
 
-enum class Task : std::uint8_t { Hold = 0, Route = 1 };
+enum class Task : std::uint8_t { Hold = 0, Route = 1, Follow = 2 };
 
 // On the jet's entity, beside its flight::Manoeuvre.
 struct Pilot {
@@ -94,6 +98,8 @@ struct PilotData {
     double route_cut = 0.0;          // m, how far from a steerpoint a turn may pass
     double route_roll = 0.0;         // s, by which a turn begins earlier, to roll into it
     double circle_bank = 0.0;        // rad
+    FormationData formation;
+    TrafficData traffic;
     GroundData ground;
     std::uint64_t fingerprint = 0;  // of every value in the files
 
@@ -121,6 +127,11 @@ public:
     // Nothing happens if the route is empty.
     void fly_route(sim::World& world, sim::Entity jet, const mission::Route& route, int number,
                    double side) const;
+
+    // Gives a jet made by spawn() a lead and a place beside them. When the lead is gone (shot down,
+    // crashed, landed), it flies on with the route it was given before, from the steerpoint the
+    // lead had selected, or holds its track without one.
+    void follow(sim::World& world, sim::Entity jet, sim::SimId lead, const Slot& slot) const;
 
 private:
     void think(sim::World& world) const;

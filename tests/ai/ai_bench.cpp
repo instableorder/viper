@@ -1,7 +1,7 @@
 // viper_ai_bench: AI pilots fly the F-16 without a window. Prints what they did as numbers,
 // checks it, and writes Tacview files to look at (PREFIX before their names).
 //
-//   viper_ai_bench [--data DIR] [--acmi PREFIX]
+//   viper_ai_bench [--data DIR] [--acmi PREFIX] [--only PART] [--flight NAME]
 //   viper_ai_bench --measure     write data/ai/f16_load.csv anew, after a change of the flight
 //   model
 //
@@ -12,6 +12,7 @@
 // calm: an AI pilot holds a track, an altitude and a speed, turns by 90 degrees, climbs by
 // 3,300 ft, in calm air and with a wind from the side.
 // routes: on the example route, around corners and over a ridge (routes.cpp).
+// formations: wingmen with a lead, rejoining, and keeping apart (formations.cpp).
 // cost: what 16 of them take of a tick.
 //
 // Exit code 0 when every check passes, 1 otherwise.
@@ -308,30 +309,56 @@ bool cost(const Options& o) {
 int main(int argc, char** argv) {
     Options o;
     bool measure = false;
+    std::string_view only;
     for (int i = 1; i < argc; ++i) {
         const std::string_view a = argv[i];
         if (a == "--data" && i + 1 < argc) {
             o.data = argv[++i];
         } else if (a == "--acmi" && i + 1 < argc) {
             o.acmi = argv[++i];
+        } else if (a == "--only" && i + 1 < argc) {
+            only = argv[++i];
+        } else if (a == "--flight" && i + 1 < argc) {
+            o.flight = argv[++i];
         } else if (a == "--measure") {
             measure = true;
         } else {
-            std::fprintf(stderr,
-                         "usage: viper_ai_bench [--data DIR] [--acmi PREFIX] [--measure]\n");
+            std::fprintf(
+                stderr,
+                "usage: viper_ai_bench [--data DIR] [--acmi PREFIX] [--only PART] [--measure]\n");
             return 2;
         }
     }
     if (measure) {
         return write_load_table(o) ? 0 : 1;
     }
-    bool ok = load_table(o);
-    ok &= all_dives(o);
-    ok &= manoeuvres(o);
-    ok &= calm(o, 0.0);
-    ok &= calm(o, 30.0);
-    ok &= all_routes(o);
-    ok &= cost(o);
+    struct Part {
+        std::string_view name;
+        bool (*run)(const Options&);
+    };
+    constexpr std::array<Part, 7> kParts{{
+        {"load", load_table},
+        {"dives", all_dives},
+        {"manoeuvres", manoeuvres},
+        {"calm",
+         [](const Options& with) {
+             const bool still = calm(with, 0.0);
+             return calm(with, 30.0) && still;
+         }},
+        {"routes", all_routes},
+        {"formations", all_formations},
+        {"cost", cost},
+    }};
+    bool ok = true;
+    bool any = false;
+    for (const Part& part : kParts) {
+        if (only.empty() || only == part.name) {
+            ok &= part.run(o);
+            any = true;
+        }
+    }
+    ok &=
+        check(any, "--only needs a part: load, dives, manoeuvres, calm, routes, formations, cost");
     std::printf(ok ? "ai bench: all checks passed\n" : "ai bench: FAILED\n");
     return ok ? 0 : 1;
 }

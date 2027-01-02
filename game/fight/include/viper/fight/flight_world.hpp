@@ -40,10 +40,10 @@ struct Start {
     // of it.
     double geoid_undulation = 0.0;
     std::optional<Setup> bandit;
-    // AI pilots with the same jet, fuel and stores, each 300 m to the right of the one before and
-    // 150 m behind, the first beside the player. With a route each flies it alone, as far to the
-    // right of it as it begins; without one it holds its track. Only with a start in the air: on
-    // the runway there are none, until they can take off.
+    // AI pilots with the same jet, fuel and stores, who follow the player in a wedge: 2 on the
+    // left, 3 on the right and 4 outside 3, whom he follows (data/ai/formations.csv). When the
+    // player is gone they fly the route. Only with a start in the air: on the runway there are
+    // none, until they can take off.
     int wingmen = 0;
     mission::Route route;  // loaded into the jet; may be empty
     // The steerpoint one is guided to at first, from 1. Nullopt: the first one, or on the ground,
@@ -52,7 +52,7 @@ struct Start {
     // How long before this start the route began, s: its timetable counts from there.
     double flown_s = 0.0;
 };
-inline constexpr int kMostWingmen = 3;
+inline constexpr int kMostWingmen = ai::kMostInFlight - 1;
 
 // The state a flight begins with, as a snapshot. The rest as for FlightWorld,
 // which the same arguments set up. It asks the ground, so nothing else may do so

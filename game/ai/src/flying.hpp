@@ -54,4 +54,9 @@ struct Flying {
 void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_up,
                   const PilotData& d);
 
+// Task::Follow (formation.cpp): a look at the lead, once for each decision, and what to do then.
+void look_at_lead(Following& f, const world::Kinematics& lead);
+void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k,
+            const Flying& now, const world::Environment& env, const PilotData& data);
+
 }  // namespace viper::ai

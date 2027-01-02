@@ -19,6 +19,8 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace viper::ai {
 
@@ -186,6 +188,73 @@ Course route(Pilot& p, avionics::NavigationState& nav, const world::Kinematics& 
     return c;
 }
 
+// From where the jet is to the steerpoint selected in its computer.
+void begin_route(Pilot& p, const world::Kinematics& k, double side, const world::Environment& env) {
+    const sim::geo::Geodetic here = sim::geo::to_geodetic(k.ecef);
+    const sim::geo::NedFrame ned = sim::geo::ned_frame(here.latitude, here.longitude);
+    const double track = dm::atan2(sim::dot(k.velocity, ned.east), sim::dot(k.velocity, ned.north));
+    const sim::Vec3 right = ned.east * dm::cos(track) - ned.north * dm::sin(track);
+    const sim::geo::Geodetic begin = sim::geo::to_geodetic(k.ecef - right * side);
+    p.task = Task::Route;
+    p.begin_lat_deg = sim::to_degrees(begin.latitude);
+    p.begin_lon_deg = sim::to_degrees(begin.longitude);
+    p.begin_altitude = here.height.si() - env.atmosphere().geoid_undulation;
+    p.side = side;
+    p.arrived = false;
+}
+
+// The lead as long as there is somebody to follow, else null.
+const world::Kinematics* lead_of(const sim::Ecs& ecs, const Following& f) {
+    constexpr double kStanding = 30.0;  // m/s
+    const sim::Entity lead = ecs.find(f.lead);
+    if (lead.is_null() || !ecs.has<world::Kinematics>(lead) ||
+        (ecs.has<world::Health>(lead) && ecs.get<world::Health>(lead).dead != 0)) {
+        return nullptr;
+    }
+    const world::Kinematics& k = ecs.get<world::Kinematics>(lead);
+    return sim::norm(k.velocity) > kStanding ? &k : nullptr;
+}
+
+// Whose lead is gone takes his place, if he followed somebody himself.
+bool follow_next(const sim::Ecs& ecs, Following& f) {
+    const sim::Entity lead = ecs.find(f.lead);
+    if (lead.is_null() || !ecs.has<Following>(lead)) {
+        return false;
+    }
+    const Following& his = ecs.get<Following>(lead);
+    f = {.lead = his.lead, .back = his.back, .right = his.right, .below = his.below};
+    return true;
+}
+
+// Without a lead: on with the route, or straight on.
+void go_on_alone(sim::World& world, sim::SimId id, const Following& f, Pilot& p,
+                 const world::Kinematics& k, const Flying& now, const world::Environment& env) {
+    avionics::NavigationState* const nav = avionics::Navigation::of(world, id);
+    if (nav == nullptr) {
+        p.task = Task::Hold;
+        p.track = now.track;
+        p.altitude = now.altitude;
+        p.speed = now.speed;
+        return;
+    }
+    const avionics::NavigationState* const his = avionics::Navigation::of(world, f.lead);
+    if (his != nullptr && his->count == nav->count) {
+        nav->selected = his->selected;
+    }
+    begin_route(p, k, f.right, env);
+}
+
+std::vector<std::pair<sim::Entity, Motion>> aircraft_of(const sim::Ecs& ecs) {
+    std::vector<std::pair<sim::Entity, Motion>> all;
+    ecs.each<world::Kinematics, world::Signature>(
+        [&](sim::Entity e, const world::Kinematics& k, const world::Signature& s) {
+            if (s.category == world::category::kAir) {
+                all.emplace_back(e, Motion{k.ecef, k.velocity, k.acceleration});
+            }
+        });
+    return all;
+}
+
 }  // namespace
 
 PilotData PilotData::load(const std::filesystem::path& ai_dir) {
@@ -210,6 +279,23 @@ PilotData PilotData::load(const std::filesystem::path& ai_dir) {
     d.route_cut = fm::constant(c, "route_cut") * kMile;
     d.route_roll = fm::constant(c, "route_roll");
     d.circle_bank = fm::constant(c, "circle_bank") * kRadPerDeg;
+    FormationData& f = d.formation;
+    f.reaction = fm::constant(c, "follow_reaction");
+    f.time = fm::constant(c, "follow_time");
+    f.brake = fm::constant(c, "follow_brake") * fm::kG0;
+    f.turn = fm::constant(c, "follow_turn") * fm::kG0;
+    f.closure = fm::constant(c, "follow_closure") * kKnot;
+    f.match = fm::constant(c, "follow_match");
+    f.near = fm::constant(c, "follow_near") * kFoot;
+    f.far = fm::constant(c, "follow_far") * kFoot;
+    f.slower = fm::constant(c, "follow_slower") * kKnot;
+    f.cross_from = fm::constant(c, "follow_cross_from") * kRadPerDeg;
+    f.cross_to = fm::constant(c, "follow_cross_to") * kRadPerDeg;
+    f.over = fm::constant(c, "follow_over");
+    f.load = fm::constant(c, "follow_load");
+    f.reserve = fm::constant(c, "follow_reserve");
+    f.burner = fm::constant(c, "follow_burner");
+    d.traffic = TrafficData::load(c);
     d.ground = GroundData::load(c, ai_dir / "f16_load.csv");
     for (std::size_t i = 0; i < d.ground.most_load.x.size(); ++i) {
         c.emplace("load at " + std::to_string(i), d.ground.most_load.x[i]);
@@ -222,6 +308,7 @@ PilotData PilotData::load(const std::filesystem::path& ai_dir) {
 Pilots::Pilots(sim::World& world, flight::Flight& flight, const std::filesystem::path& data_dir)
     : flight_(flight), data_(PilotData::load(data_dir / "ai")) {
     world.ecs().register_component<Pilot>();
+    world.ecs().register_component<Following>();
     world.add_system(sim::RateGroup::Physics, "ai.pilots", [this](sim::World& w) { think(w); });
     world.on_loaded([this](sim::World& w) {
         w.ecs().each<Pilot>([&](sim::Entity, const Pilot& p) {
@@ -264,39 +351,76 @@ void Pilots::fly_route(sim::World& world, sim::Entity jet, const mission::Route&
         return;
     }
     avionics::Navigation::load(world, world.ecs().sim_id(jet), route, number);
-    const world::Kinematics& k = world.ecs().get<world::Kinematics>(jet);
-    const sim::geo::Geodetic here = sim::geo::to_geodetic(k.ecef);
-    const sim::geo::NedFrame ned = sim::geo::ned_frame(here.latitude, here.longitude);
-    const double track = dm::atan2(sim::dot(k.velocity, ned.east), sim::dot(k.velocity, ned.north));
-    const sim::Vec3 right = ned.east * dm::cos(track) - ned.north * dm::sin(track);
-    const sim::geo::Geodetic begin = sim::geo::to_geodetic(k.ecef - right * side);
-    Pilot& p = world.ecs().get<Pilot>(jet);
-    p.task = Task::Route;
-    p.begin_lat_deg = sim::to_degrees(begin.latitude);
-    p.begin_lon_deg = sim::to_degrees(begin.longitude);
-    p.begin_altitude = here.height.si() - flight_.environment().atmosphere().geoid_undulation;
-    p.side = side;
-    p.arrived = false;
+    begin_route(world.ecs().get<Pilot>(jet), world.ecs().get<world::Kinematics>(jet), side,
+                flight_.environment());
+}
+
+void Pilots::follow(sim::World& world, sim::Entity jet, sim::SimId lead, const Slot& slot) const {
+    Following f;
+    f.lead = lead;
+    f.back = slot.back;
+    f.right = slot.right;
+    f.below = slot.below;
+    if (world.ecs().has<Following>(jet)) {
+        world.ecs().get<Following>(jet) = f;
+    } else {
+        world.ecs().add<Following>(jet, f);
+    }
+    world.ecs().get<Pilot>(jet).task = Task::Follow;
 }
 
 void Pilots::think(sim::World& world) const {
     const world::Environment& env = flight_.environment();
+    sim::Ecs& ecs = world.ecs();
     const auto turn = static_cast<std::uint32_t>(world.tick() % kThinkTicks);
-    world.ecs().each<Pilot, flight::Manoeuvre, world::Kinematics>(
-        [&](sim::Entity e, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k) {
-            const sim::SimId id = world.ecs().sim_id(e);
-            const fm::F16* const jet = flight_.jet(id);
-            if (p.turn != turn || jet == nullptr) {
-                return;
+    std::vector<sim::Entity> due;
+    ecs.each<Pilot>([&](sim::Entity e, const Pilot& p) {
+        if (p.turn == turn && flight_.jet(ecs.sim_id(e)) != nullptr) {
+            due.push_back(e);
+        }
+    });
+    if (due.empty()) {
+        return;
+    }
+    const std::vector<std::pair<sim::Entity, Motion>> aircraft = aircraft_of(ecs);
+    std::vector<Motion> others;
+    for (const sim::Entity e : due) {
+        const sim::SimId id = ecs.sim_id(e);
+        Pilot& p = ecs.get<Pilot>(e);
+        flight::Manoeuvre& m = ecs.get<flight::Manoeuvre>(e);
+        const world::Kinematics& k = ecs.get<world::Kinematics>(e);
+        const fm::FlightData air = flight_.jet(id)->flight_data(env.atmosphere());
+        const Flying now = flying_of(k, air, env, data_);
+
+        if (p.task == Task::Follow) {
+            Following& f = ecs.get<Following>(e);
+            const world::Kinematics* lead = lead_of(ecs, f);
+            if (lead == nullptr && follow_next(ecs, f)) {
+                lead = lead_of(ecs, f);
             }
-            const fm::FlightData air = jet->flight_data(env.atmosphere());
-            const Flying now = flying_of(k, air, env, data_);
-            avionics::NavigationState* const nav =
-                p.task == Task::Route ? avionics::Navigation::of(world, id) : nullptr;
-            fly(nav != nullptr ? route(p, *nav, k, now, data_) : hold(p, now, data_), p, m, k, now,
-                env, data_);
-            p.recovering = keep_clear(p.recovering, m, k, air, env, data_.ground);
-        });
+            if (lead != nullptr) {
+                look_at_lead(f, *lead);
+                ai::follow(f, p, m, k, now, env, data_);
+            } else {
+                go_on_alone(world, id, f, p, k, now, env);
+            }
+        }
+        if (p.task == Task::Route) {
+            fly(route(p, *avionics::Navigation::of(world, id), k, now, data_), p, m, k, now, env,
+                data_);
+        } else if (p.task == Task::Hold) {
+            fly(hold(p, now, data_), p, m, k, now, env, data_);
+        }
+
+        others.clear();
+        for (const auto& [other, motion] : aircraft) {
+            if (other != e) {
+                others.push_back(motion);
+            }
+        }
+        (void)keep_apart(m, {k.ecef, k.velocity, k.acceleration}, others, now.up, data_.traffic);
+        p.recovering = keep_clear(p.recovering, m, k, air, env, data_.ground);
+    }
 }
 
 }  // namespace viper::ai
