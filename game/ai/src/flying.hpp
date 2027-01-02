@@ -1,0 +1,57 @@
+// What the tasks of an AI pilot share: where the jet is, the ground ahead, the throttle.
+#pragma once
+
+#include <viper/ai/pilot.hpp>
+#include <viper/flight/manoeuvre.hpp>
+#include <viper/fm/f16.hpp>
+#include <viper/sim/geo.hpp>
+#include <viper/sim/tick.hpp>
+#include <viper/sim/vec.hpp>
+#include <viper/world/components.hpp>
+#include <viper/world/environment.hpp>
+
+#include <cstddef>
+#include <cstdint>
+
+namespace viper::ai {
+
+// Each pilot decides at the rate of the Tactical group, but on a tick of its own: a decision over
+// terrain takes ten times as long as flying a tick.
+constexpr std::uint32_t kThinkTicks =
+    sim::kGroupDivisor[static_cast<std::size_t>(sim::RateGroup::Tactical)];
+constexpr double kThinkSeconds = sim::kTickSeconds * kThinkTicks;
+
+// Where a jet is and how it moves, as its own instruments would say.
+struct Flying {
+    sim::geo::NedFrame ned;
+    sim::Vec3 up;
+    double altitude = 0.0;     // m above mean sea level
+    double track = 0.0;        // rad true, over the ground
+    double speed = 0.0;        // m/s, true airspeed
+    double calibrated = 0.0;   // m/s, airspeed
+    double most_load = 0.0;    // g it could pull now
+    double speeding_up = 0.0;  // m/s^2
+};
+
+[[nodiscard]] Flying flying_of(const world::Kinematics& k, const fm::FlightData& air,
+                               const world::Environment& env, const PilotData& d);
+
+[[nodiscard]] double level_size(double north, double east);
+
+// m/s^2 across the flight path in a level turn with this bank.
+[[nodiscard]] double side_of(double bank);
+
+// The climb, m/s, that the ground ahead asks for, along the way the jet is about to turn, to the
+// track `wanted`, which turns itself by `side` (m/s^2, right is positive): over what
+// is higher than the jet on a straight line, and down to what is lower so that it can still level
+// off.
+[[nodiscard]] double climb_for_ground(double wanted, double side, const world::Kinematics& k,
+                                      const Flying& now, double ground_speed,
+                                      const world::Environment& env, const PilotData& d);
+
+// Throttle and speed brake for a jet `slow` m/s too slow that speeds up by `speeding_up` m/s^2 more
+// than it should.
+void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_up,
+                  const PilotData& d);
+
+}  // namespace viper::ai
