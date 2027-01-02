@@ -48,7 +48,8 @@ public:
     [[nodiscard]] const std::vector<Device>& devices() const noexcept { return devices_; }
     // For Mapper::attach. Valid until the next hot-plug event.
     [[nodiscard]] std::vector<ConnectedDevice> connected() const;
-    [[nodiscard]] const KeyboardState& keyboard() const noexcept { return keyboard_; }
+    // For Mapper::update, once each time: it lets go of the keys tapped since the last call.
+    [[nodiscard]] KeyboardState read_keyboard() noexcept { return keyboard_.read(); }
     // Increments on every device added or removed; re-attach when it changes.
     [[nodiscard]] std::uint64_t generation() const noexcept { return generation_; }
 
@@ -72,7 +73,7 @@ private:
     bool ok_ = false;
     std::vector<Device> devices_;
     std::vector<void*> handles_;  // SDL_Joystick*, parallel to devices_
-    KeyboardState keyboard_{};
+    Keyboard keyboard_;
     std::uint64_t generation_ = 0;
     std::uint64_t oldest_event_ns_ = 0;
 };

@@ -151,13 +151,13 @@ void SdlInput::handle_event(const SDL_Event& ev, bool keyboard_to_ui) {
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP: {
             const auto sc = static_cast<std::size_t>(ev.key.scancode);
-            if (sc >= keyboard_.down.size()) {
+            if (sc >= static_cast<std::size_t>(kScancodeCount)) {
                 break;
             }
             if (!ev.key.down) {
-                keyboard_.down[sc] = 0;  // releases always count
+                keyboard_.release(sc);  // releases always count
             } else if (!keyboard_to_ui && !ev.key.repeat) {
-                keyboard_.down[sc] = 1;
+                keyboard_.press(sc);
                 note_event(ev.key.timestamp);
             }
             break;

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -47,6 +48,40 @@ struct DeviceState {
 inline constexpr int kScancodeCount = 512;
 struct KeyboardState {
     std::array<std::uint8_t, kScancodeCount> down{};
+};
+
+// Between the window, which hears of keys once a frame, and the sim, which reads them every tick:
+// a key pressed and released within one frame is still down the next time it is read.
+class Keyboard {
+public:
+    void press(std::size_t scancode) noexcept {
+        state_.down[scancode] = 1;
+        unread_[scancode] = 1;
+        released_[scancode] = 0;
+    }
+    void release(std::size_t scancode) noexcept {
+        if (unread_[scancode] != 0) {
+            released_[scancode] = 1;
+        } else {
+            state_.down[scancode] = 0;
+        }
+    }
+    [[nodiscard]] KeyboardState read() noexcept {
+        const KeyboardState now = state_;
+        for (std::size_t i = 0; i < released_.size(); ++i) {
+            if (released_[i] != 0) {
+                state_.down[i] = 0;
+            }
+        }
+        unread_ = {};
+        released_ = {};
+        return now;
+    }
+
+private:
+    KeyboardState state_;
+    std::array<std::uint8_t, kScancodeCount> unread_{};    // pressed since the last read
+    std::array<std::uint8_t, kScancodeCount> released_{};  // and released again
 };
 
 }  // namespace viper::input
