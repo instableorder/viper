@@ -1,8 +1,10 @@
 #include "flying.hpp"
 #include "runway.hpp"
+#include "senses.hpp"
 
 #include <viper/ai/leg.hpp>
 #include <viper/ai/pilot.hpp>
+#include <viper/ai/radio.hpp>
 #include <viper/ai/steer.hpp>
 #include <viper/avionics/navigation.hpp>
 #include <viper/core/dmath.hpp>
@@ -11,6 +13,7 @@
 #include <viper/fm/table.hpp>
 #include <viper/sim/geo.hpp>
 #include <viper/sim/tick.hpp>
+#include <viper/sim/track.hpp>
 #include <viper/sim/units.hpp>
 #include <viper/world/components.hpp>
 
@@ -43,48 +46,6 @@ std::uint64_t fingerprint_of(const std::map<std::string, double>& values) {
         }
     }
     return h;
-}
-
-// Where a task wants the jet to go.
-struct Course {
-    double track = 0.0;     // rad true, over the ground
-    double altitude = 0.0;  // m above mean sea level
-    double climb = 0.0;     // m/s: how the altitude itself changes
-    double steepest = 0.0;  // rad
-    double side = 0.0;      // m/s^2: a turn it needs all the time
-    double slow = 0.0;      // m/s too slow
-};
-
-void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k,
-         const Flying& now, const world::Environment& env, const PilotData& d) {
-    const double speed = now.path_speed;
-    const double steepest = dm::sin(c.steepest);
-    // It climbs only with g to spare, which means speed for its weight, and with too few it goes
-    // down to get some. Ground in the way keeps it from going down, but cannot make it climb then.
-    const double spare =
-        std::clamp((now.most_load - d.climb_none) / (d.climb_full - d.climb_none), -0.5, 1.0);
-    const double most = steepest * spare * speed;
-    const double to_altitude =
-        c.climb + climb_to(c.altitude - now.altitude, d.climb_time, d.climb_load);
-    const double over_ground = climb_for_ground(c.track, c.side, k, now, env, d);
-    const double climb = std::clamp(
-        std::max(std::min(to_altitude, most), std::min(over_ground, std::max(most, 0.0))) / speed,
-        -steepest, steepest);
-    // turn_towards() turns in proportion to the error, so a steady turn has to aim ahead. Never
-    // past abeam: the shortest way to what lies behind is not level.
-    constexpr double kMostAside = 1.2;  // rad
-    const double aim = dm::wrap_pi(c.track + c.side / speed * d.turn_time - now.track);
-    const double track = now.track + std::clamp(aim, -kMostAside, kMostAside);
-    const sim::Vec3 level = now.ned.north * dm::cos(track) + now.ned.east * dm::sin(track);
-    const sim::Vec3 wanted = level * dm::cos(dm::asin(climb)) + now.up * climb;
-    const Lift lift =
-        turn_towards(k.velocity, wanted, now.up,
-                     {.time = d.turn_time, .side = side_of(d.bank), .vertical = d.climb_load});
-    m.lift = lift.direction;
-    m.load = lift.load;
-    m.upright = true;
-
-    set_throttle(m, p, c.slow, now.speeding_up, d.brake_at, d);
 }
 
 Course hold(const Pilot& p, const Flying& now, const PilotData& d) {
@@ -145,11 +106,6 @@ Course circle(const sim::Vec3& centre, double radius, double altitude, const wor
             .side = -ground_speed * ground_speed / radius};
 }
 
-double level_speed(const world::Kinematics& k, const Flying& now) {
-    return std::max(
-        level_size(sim::dot(k.velocity, now.ned.north), sim::dot(k.velocity, now.ned.east)), 1.0);
-}
-
 Course route(Pilot& p, avionics::NavigationState& nav, const world::Kinematics& k,
              const Flying& now, const PilotData& d) {
     const double ground_speed = level_speed(k, now);
@@ -205,35 +161,18 @@ void begin_route(Pilot& p, const world::Kinematics& k, double side, const world:
     p.arrived = false;
 }
 
-// Null when the lead is gone. One who stands on the ground is only if they do not land there.
-const world::Kinematics* lead_of(const sim::Ecs& ecs, const Following& f,
-                                 const world::Environment& env) {
-    constexpr double kStanding = 30.0;  // m/s
-    const sim::Entity lead = ecs.find(f.lead);
-    if (lead.is_null() || !ecs.has<world::Kinematics>(lead) ||
-        (ecs.has<world::Health>(lead) && ecs.get<world::Health>(lead).dead != 0)) {
-        return nullptr;
-    }
-    const world::Kinematics& k = ecs.get<world::Kinematics>(lead);
-    const bool stands = sim::norm(k.velocity) < kStanding && on_ground(env, k.ecef);
-    return stands ? nullptr : &k;
+// Null when there is nobody to follow.
+const Contact* lead_in(const Known& known, const Following& f) {
+    const Contact* const lead = known.find(f.lead);
+    return lead != nullptr && !lead->out ? lead : nullptr;
 }
 
-// A lead with a pilot of ours lands when that is their task, the player when the gear comes down
-// near the runway.
-bool lead_lands(const sim::Ecs& ecs, const Following& f, const Field& field, const RunwayData& d) {
-    const sim::Entity lead = ecs.find(f.lead);
-    if (lead.is_null() || !ecs.has<world::Kinematics>(lead)) {
-        return false;
-    }
-    if (ecs.has<Pilot>(lead)) {
-        return ecs.get<Pilot>(lead).task == Task::Land;
-    }
-    const sim::Vec3& ecef = ecs.get<world::Kinematics>(lead).ecef;
-    const world::OnRunway at = field.line.where(ecef);
-    return f.gear_was_up && ecs.has<flight::PilotControls>(lead) &&
-           ecs.get<flight::PilotControls>(lead).gear_down &&
-           level_size(at.along, at.across) < d.leave && field.height(ecef) < d.leave_height;
+// An AI lead says so; the player lowers the gear near the runway.
+bool lead_lands(const Contact& lead, const Following& f, const Field& field, const RunwayData& d) {
+    const world::OnRunway at = field.line.where(lead.motion.ecef);
+    return lead.lands ||
+           (f.gear_was_up && lead.gear_down && level_size(at.along, at.across) < d.leave &&
+            field.height(lead.motion.ecef) < d.leave_height);
 }
 
 void begin_landing(Pilot& p) {
@@ -243,46 +182,23 @@ void begin_landing(Pilot& p) {
 
 // Leaves a lead who lands, and comes back if they change their mind, unless it is too late for
 // that.
-void land_as_lead_does(const sim::Ecs& ecs, Following& f, Pilot& p, flight::Manoeuvre& m,
+void land_as_lead_does(const Known& known, Following& f, Pilot& p, flight::Manoeuvre& m,
                        const world::Kinematics& k, const Field& field, const RunwayData& d) {
-    const sim::Entity lead = ecs.find(f.lead);
-    f.gear_was_up = f.gear_was_up || (!lead.is_null() && ecs.has<flight::PilotControls>(lead) &&
-                                      !ecs.get<flight::PilotControls>(lead).gear_down);
-    const bool lands = lead_lands(ecs, f, field, d);
+    const Contact* const lead = known.find(f.lead);
+    if (lead == nullptr) {
+        return;
+    }
+    f.gear_was_up = f.gear_was_up || !lead->gear_down;
+    const bool lands = lead_lands(*lead, f, field, d);
     const bool may_return = p.phase < RunwayPhase::Flare && field.height(k.ecef) > d.decide;
     if (p.task == Task::Follow && lands) {
         begin_landing(p);
-    } else if (p.task == Task::Land && !lands && may_return &&
-               lead_of(ecs, f, field.env) != nullptr) {
+    } else if (p.task == Task::Land && !lands && !lead->out && may_return) {
         p.task = Task::Follow;
+        f.seen = 0;  // what they saw before is long past
         m.way = flight::Way::Lift;
         m.gear_down = false;
     }
-}
-
-// Those who wait to land and come before this one.
-int waiting_before(const sim::Ecs& ecs, sim::SimId id, int number) {
-    int waiting = 0;
-    ecs.each<Pilot>([&](sim::Entity e, const Pilot& p) {
-        const bool before = p.number < number || (p.number == number && ecs.sim_id(e) < id);
-        const bool waits = p.phase == RunwayPhase::Circle || p.phase == RunwayPhase::ClimbOut;
-        waiting += p.task == Task::Land && waits && before ? 1 : 0;
-    });
-    return waiting;
-}
-
-// Who takes off before this one: the next lower number that is still there, or the lead.
-sim::Entity one_before(const sim::Ecs& ecs, const Pilot& p, const Following* f) {
-    sim::Entity found{};
-    int highest = 1;
-    ecs.each<Pilot>([&](sim::Entity e, const Pilot& other) {
-        const bool dead = ecs.has<world::Health>(e) && ecs.get<world::Health>(e).dead != 0;
-        if (!dead && other.number < p.number && other.number > highest) {
-            highest = other.number;
-            found = e;
-        }
-    });
-    return found.is_null() && f != nullptr ? ecs.find(f->lead) : found;
 }
 
 // The last steerpoint is at the runway, and it is the next.
@@ -326,17 +242,6 @@ void go_on_alone(sim::World& world, sim::SimId id, const Following& f, Pilot& p,
         nav->selected = his->selected;
     }
     begin_route(p, k, f.slot.right, env);
-}
-
-std::vector<std::pair<sim::Entity, Motion>> aircraft_of(const sim::Ecs& ecs) {
-    std::vector<std::pair<sim::Entity, Motion>> all;
-    ecs.each<world::Kinematics, world::Signature>(
-        [&](sim::Entity e, const world::Kinematics& k, const world::Signature& s) {
-            if (s.category == world::category::kAir) {
-                all.emplace_back(e, motion_of(k));
-            }
-        });
-    return all;
 }
 
 }  // namespace
@@ -390,6 +295,13 @@ PilotData PilotData::load(const std::filesystem::path& ai_dir) {
     f.load_share = fm::constant(c, "follow_load_share");
     f.in_place = fm::constant(c, "follow_in_place");
     f.burner_until = fm::constant(c, "follow_burner_until");
+    f.blind_after = fm::constant(c, "follow_blind_after");
+    f.visual_after = fm::constant(c, "follow_visual_after");
+    f.blind_trail = fm::constant(c, "follow_blind_trail") * sim::kMetresPerNauticalMile;
+    f.blind_above = fm::constant(c, "follow_blind_above") * sim::kMetresPerFoot;
+    f.blind_time = fm::constant(c, "follow_blind_time");
+    f.blind_closure = fm::constant(c, "follow_blind_closure") * sim::kMetresPerSecondPerKnot;
+    d.senses = SensesData::load(c);
     d.traffic = TrafficData::load(c);
     d.runway = RunwayData::load(c);
     d.ground = GroundData::load(c, ai_dir / "f16_load.csv");
@@ -405,6 +317,9 @@ Pilots::Pilots(sim::World& world, flight::Flight& flight, const std::filesystem:
     : flight_(flight), data_(PilotData::load(data_dir / "ai")) {
     world.ecs().register_component<Pilot>();
     world.ecs().register_component<Following>();
+    world.ecs().register_component<Senses>();
+    world.ecs().register_component<Radio>();
+    sim::register_tracks(world.ecs());
     world.add_system(sim::RateGroup::Physics, "ai.pilots", [this](sim::World& w) { think(w); });
     world.on_loaded([this](sim::World& w) {
         w.ecs().each<Pilot>([&](sim::Entity, const Pilot& p) {
@@ -416,6 +331,38 @@ Pilots::Pilots(sim::World& world, flight::Flight& flight, const std::filesystem:
         });
     });
 }
+
+namespace {
+
+// A call for each enemy just noticed, unless the flight has heard of them already.
+void call_tally(sim::World& world, const Known& known, const Pilot& p, const sim::Vec3& me,
+                const Flying& now) {
+    constexpr sim::Tick kStillKnown = sim::Tick{30} * sim::kBaseRateHz;
+    const sim::Tick tick = world.tick();
+    for (const Contact& c : known.aircraft) {
+        const std::vector<Call> calls =
+            calls_since(world.ecs(), tick > kStillKnown ? tick - kStillKnown : 0);
+        const bool heard = std::ranges::any_of(calls, [&](const Call& call) {
+            return call.word == Word::Tally && call.about == c.who;
+        });
+        if (!c.just_noticed || !c.enemy || c.out || heard) {
+            continue;
+        }
+        const sim::Vec3 away = c.motion.ecef - me;
+        const double bearing = dm::wrap_pi(
+            dm::atan2(sim::dot(away, now.ned.east), sim::dot(away, now.ned.north)) - now.track);
+        const int hour = static_cast<int>(std::floor(bearing / (dm::kHalfPi / 3.0) + 0.5));
+        const double miles = sim::norm(away) / sim::kMetresPerNauticalMile;
+        say(world.ecs(), {.tick = tick,
+                          .number = p.number,
+                          .word = Word::Tally,
+                          .about = c.who,
+                          .clock = hour > 0 ? hour : hour + 12,
+                          .miles = std::max(static_cast<int>(std::floor(miles + 0.5)), 1)});
+    }
+}
+
+}  // namespace
 
 sim::Entity Pilots::spawn(sim::World& world, const flight::Spawn& spawn) {
     const world::Runway* const runway = world::runway_of(world.ecs());
@@ -430,6 +377,9 @@ sim::Entity Pilots::spawn(sim::World& world, const flight::Spawn& spawn) {
     const Flying now =
         flying_of(ecs.get<world::Kinematics>(jet),
                   flight_.jet(ecs.sim_id(jet))->flight_data(env.atmosphere()), env, data_);
+    if (ecs.entities(sim::mask_of<Radio>()).empty()) {
+        (void)ecs.create<Radio>();
+    }
     std::uint32_t pilots = 0;
     ecs.each<Pilot>([&pilots](sim::Entity, const Pilot&) { ++pilots; });
     Pilot p;
@@ -444,6 +394,8 @@ sim::Entity Pilots::spawn(sim::World& world, const flight::Spawn& spawn) {
         p.side = world::RunwayLine{*runway}.where(ecs.get<world::Kinematics>(jet).ecef).across;
     }
     ecs.add<Pilot>(jet, p);
+    ecs.add<Senses>(
+        jet, {.notice = world.make_stream(ecs.sim_id(jet).value, world::rng::kPurposeNotice)});
     return jet;
 }
 
@@ -494,13 +446,11 @@ void Pilots::think(sim::World& world) const {
     if (due.empty()) {
         return;
     }
-    const std::vector<std::pair<sim::Entity, Motion>> aircraft = aircraft_of(ecs);
     const world::Runway* const runway = world::runway_of(ecs);
     std::optional<Field> field;
     if (runway != nullptr) {
         field.emplace(*runway, env);
     }
-    std::vector<Motion> others;
     for (const sim::Entity e : due) {
         const sim::SimId id = ecs.sim_id(e);
         Pilot& p = ecs.get<Pilot>(e);
@@ -509,18 +459,13 @@ void Pilots::think(sim::World& world) const {
         const fm::FlightData air = flight_.jet(id)->flight_data(env.atmosphere());
         const Flying now = flying_of(k, air, env, data_);
         Following* const f = ecs.has<Following>(e) ? &ecs.get<Following>(e) : nullptr;
-        others.clear();
-        for (const auto& [other, motion] : aircraft) {
-            if (other != e) {
-                others.push_back(motion);
-            }
+        const Known known = look_around(world, e, env, field ? &*field : nullptr, data_);
+        if (f != nullptr) {
+            call_tally(world, known, p, k.ecef, now);
         }
 
         if (field && p.task == Task::TakeOff) {
-            const sim::Entity first = one_before(ecs, p, f);
-            const Motion before =
-                first.is_null() ? Motion{} : motion_of(ecs.get<world::Kinematics>(first));
-            if (take_off(p, m, k, air, *field, first.is_null() ? nullptr : &before, data_.runway)) {
+            if (take_off(p, m, k, air, *field, known.before, data_.runway)) {
                 continue;
             }
             p.task = Task::Follow;
@@ -530,16 +475,24 @@ void Pilots::think(sim::World& world) const {
             go_on_alone(world, id, {}, p, k, now, env);
         }
         if (field && f != nullptr) {
-            land_as_lead_does(ecs, *f, p, m, k, *field, data_.runway);
+            land_as_lead_does(known, *f, p, m, k, *field, data_.runway);
         }
         if (p.task == Task::Follow) {
-            const world::Kinematics* lead = lead_of(ecs, *f, env);
+            const Contact* lead = lead_in(known, *f);
             if (lead == nullptr && follow_next(ecs, *f)) {
-                lead = lead_of(ecs, *f, env);
+                lead = lead_in(known, *f);
             }
             if (lead != nullptr) {
-                look_at_lead(*f, *lead);
-                ai::follow(*f, p, m, k, now, env, data_);
+                const bool was_blind = f->blind;
+                look_at_lead(*f, *lead, data_.follow);
+                if (f->blind != was_blind) {
+                    Call call;
+                    call.tick = world.tick();
+                    call.number = p.number;
+                    call.word = f->blind ? Word::Blind : Word::Visual;
+                    say(ecs, call);
+                }
+                ai::follow(*f, *lead, p, m, k, now, env, data_);
             } else {
                 go_on_alone(world, id, *f, p, k, now, env);
             }
@@ -549,8 +502,8 @@ void Pilots::think(sim::World& world) const {
             begin_landing(p);
         }
         if (p.task == Task::Land && field) {
-            const std::optional<Circling> waits = ai::land(
-                p, m, k, now, air, *field, others, waiting_before(ecs, id, p.number), data_);
+            const std::optional<Circling> waits =
+                ai::land(p, m, k, now, air, *field, known.near_field, known.waiting, data_);
             if (!waits) {
                 continue;
             }
@@ -563,6 +516,11 @@ void Pilots::think(sim::World& world) const {
                 data_);
         } else if (p.task == Task::Hold) {
             fly(hold(p, now, data_), p, m, k, now, env, data_);
+        }
+        std::vector<Motion> others;
+        others.reserve(known.aircraft.size());
+        for (const Contact& c : known.aircraft) {
+            others.push_back(c.motion);
         }
         (void)keep_apart(m, motion_of(k), others, now.up, data_.traffic);
         p.recovering = keep_clear(p.recovering, m, k, air, env, data_.ground);

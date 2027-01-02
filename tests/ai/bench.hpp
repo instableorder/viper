@@ -1,6 +1,7 @@
 // What the parts of viper_ai_bench share (ai_bench.cpp).
 #pragma once
 
+#include <viper/core/dmath.hpp>
 #include <viper/fight/acmi_log.hpp>
 #include <viper/fight/flight_world.hpp>
 #include <viper/flight/flight.hpp>
@@ -9,6 +10,7 @@
 #include <viper/sim/world.hpp>
 #include <viper/world/components.hpp>
 
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <future>
@@ -83,6 +85,33 @@ inline Frame frame_of(const world::Kinematics& k) {
     return {up, path, sim::normalized(sim::cross(path, up))};
 }
 
+// A ridge from west to east, 5,900 ft above the plain and 30 degrees steep.
+class Ridge final : public sim::Ground {
+public:
+    static constexpr double kCrest = 36.9;  // deg north
+    [[nodiscard]] double height_above(const sim::Vec3& ecef, sim::Vec3& up) const override {
+        const sim::geo::Geodetic g = sim::geo::to_geodetic(ecef);
+        up = -sim::geo::ned_frame(g.latitude, g.longitude).down;
+        const double away =
+            std::abs(g.latitude.si() * kDegPerRad - kCrest) * 60.0 * 1852.0 / 5000.0;
+        const double slope = away < 1.0 ? core::dm::cos(away * core::dm::kHalfPi) : 0.0;
+        return g.height.si() - (570.0 + 1800.0 * slope * slope);
+    }
+    [[nodiscard]] bool line_of_sight(const sim::Vec3& a, const sim::Vec3& b) const override {
+        constexpr int kSamples = 50;
+        for (int i = 1; i < kSamples; ++i) {
+            sim::Vec3 up;
+            if (height_above(a + (b - a) * (static_cast<double>(i) / kSamples), up) < 0.0) {
+                return false;
+            }
+        }
+        return true;
+    }
+    [[nodiscard]] sim::SurfaceKind surface_kind(const sim::Vec3&) const override {
+        return sim::SurfaceKind::Bare;
+    }
+};
+
 // What one flight has to say. The flights are independent: they fly at the same time and are
 // printed in order.
 struct Report {
@@ -125,6 +154,11 @@ inline bool print(Reports& reports) {
 [[nodiscard]] bool all_formations(const Options& o);
 // Taking off and landing (runways.cpp).
 [[nodiscard]] bool all_runways(const Options& o);
+// What pilots see, and what they do when they have lost their lead (senses.cpp).
+[[nodiscard]] bool all_senses(const Options& o);
+// Many pilots within sight of each other, over the real terrain: what they take of a tick. Part of
+// `cost`, which runs alone: other tests would take time from it.
+[[nodiscard]] bool cost_of_looking(const Options& o);
 // Measures it anew and writes it. False if the file cannot be written.
 [[nodiscard]] bool write_load_table(const Options& o);
 

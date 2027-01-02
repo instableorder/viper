@@ -21,27 +21,6 @@ namespace {
 namespace dm = core::dm;
 using mission::Steerpoint;
 
-constexpr double kMile = 1852.0;  // m
-
-// A ridge from west to east, 5,900 ft above the plain and 30 degrees steep.
-class Ridge final : public sim::Ground {
-public:
-    static constexpr double kCrest = 36.9;  // deg north
-    [[nodiscard]] double height_above(const sim::Vec3& ecef, sim::Vec3& up) const override {
-        const sim::geo::Geodetic g = sim::geo::to_geodetic(ecef);
-        up = -sim::geo::ned_frame(g.latitude, g.longitude).down;
-        const double away = std::abs(g.latitude.si() * kDegPerRad - kCrest) * 60.0 * kMile / 5000.0;
-        const double slope = away < 1.0 ? dm::cos(away * dm::kHalfPi) : 0.0;
-        return g.height.si() - (570.0 + 1800.0 * slope * slope);
-    }
-    [[nodiscard]] bool line_of_sight(const sim::Vec3&, const sim::Vec3&) const override {
-        return true;
-    }
-    [[nodiscard]] sim::SurfaceKind surface_kind(const sim::Vec3&) const override {
-        return sim::SurfaceKind::Bare;
-    }
-};
-
 struct Limits {
     double turn_miss = 1.0;  // NM
     double over_miss = 0.1;  // NM, initial point and target

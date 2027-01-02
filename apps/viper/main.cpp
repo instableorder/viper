@@ -187,7 +187,8 @@
 //                          (straight, weave or fight; default 25,20000,fight)
 //     --wingman [N]        1 to 3 AI pilots beside you, with the same jet and stores, in every
 //                          flight. They take off and land after you and follow you in a wedge: 2 on
-//                          the left, 3 on the right, 4 follows 3. Without you they fly the route
+//                          the left, 3 on the right, 4 follows 3. Without you they fly the route.
+//                          What they say stands at the top of the window
 //     --bandit-model FILE  draw bandits and wingmen with this glTF model (default
 //                          <cache dir>/models/f16c.glb if built; "none": not drawn)
 //     --model FILE         view a glTF model (.glb/.gltf): it hangs in the sky and the
@@ -271,6 +272,7 @@
 #include "model_viewer.hpp"
 #include "opentrack.hpp"
 #include "performance_panel.hpp"
+#include "radio_lines.hpp"
 #include "seat_panel.hpp"
 #include "sound_panel.hpp"
 #include "stress_load.hpp"
@@ -2680,6 +2682,8 @@ int main(int argc, char** argv) {
             sim::Published<flight::JetView> jet_now;
             const std::optional<viper::avionics::Destination> destination =
                 game ? flying->fight.destination(world) : std::nullopt;
+            const std::vector<std::string> radio =
+                game ? viper::app::radio_lines(world) : std::vector<std::string>{};
             sim::Published<testbed::PlayerView> player_now;
             if (vr_draw && xr_frame->display_monotonic_ns != 0) {
                 const double lead_ns =
@@ -3047,6 +3051,9 @@ int main(int argc, char** argv) {
             }
             performance_panel.draw(*renderer);
             seat_panel.draw();
+            if (!menu_open()) {
+                viper::app::draw_radio(radio);
+            }
             lock.unlock();
             if (screens) {
                 screens->update(static_cast<int>(renderer->width()),

@@ -10,7 +10,9 @@
 // calm: an AI pilot holds track, altitude and speed, turns and climbs, without and with wind.
 // routes: on the example route, around corners and over a ridge (routes.cpp).
 // formations: wingmen with a lead, rejoining, and keeping apart (formations.cpp).
-// cost: what 16 of them take of a tick.
+// runways: taking off and landing, alone and as a flight (runways.cpp).
+// senses: wingmen who have lost their lead (senses.cpp).
+// cost: what 16 of them take of a tick, and 32 who see each other.
 //
 // Exit code 0 when every check passes, 1 otherwise.
 #include "bench.hpp"
@@ -295,10 +297,11 @@ bool cost(const Options& o) {
         kTicks;
     std::printf("cost: %d AI pilots and the player, %.0f us a tick\n", kJets, us);
 #if defined(NDEBUG)
-    return check(us < 500.0, "16 AI pilots stay under 0.5 ms a tick");
+    const bool ok = check(us < 500.0, "16 AI pilots stay under 0.5 ms a tick");
 #else
-    return true;
+    const bool ok = true;
 #endif
+    return cost_of_looking(o) && ok;
 }
 
 }  // namespace
@@ -334,7 +337,7 @@ int main(int argc, char** argv) {
         bool (*run)(const Options&);
     };
     // tests/CMakeLists.txt has the same list.
-    constexpr std::array<Part, 8> kParts{{
+    constexpr std::array<Part, 9> kParts{{
         {"load", load_table},
         {"dives", all_dives},
         {"manoeuvres", manoeuvres},
@@ -346,6 +349,7 @@ int main(int argc, char** argv) {
         {"routes", all_routes},
         {"formations", all_formations},
         {"runways", all_runways},
+        {"senses", all_senses},
         {"cost", cost},
     }};
     bool ok = true;

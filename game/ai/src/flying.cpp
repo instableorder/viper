@@ -1,5 +1,6 @@
 #include "flying.hpp"
 
+#include <viper/ai/steer.hpp>
 #include <viper/core/dmath.hpp>
 
 #include <algorithm>
@@ -29,6 +30,11 @@ Flying flying_of(const world::Kinematics& k, const fm::FlightData& air,
 
 double level_size(double north, double east) {
     return std::sqrt(north * north + east * east);
+}
+
+double level_speed(const world::Kinematics& k, const Flying& now) {
+    return std::max(
+        level_size(sim::dot(k.velocity, now.ned.north), sim::dot(k.velocity, now.ned.east)), 1.0);
 }
 
 double side_of(double bank) {
@@ -69,6 +75,38 @@ void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_u
         p.held_throttle =
             std::clamp(p.held_throttle + slow * d.throttle_integral * kThinkSeconds, 0.0, 1.0);
     }
+}
+
+void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k,
+         const Flying& now, const world::Environment& env, const PilotData& d) {
+    const double speed = now.path_speed;
+    const double steepest = dm::sin(c.steepest);
+    // It climbs only with g to spare, which means speed for its weight, and with too few it goes
+    // down to get some. Ground in the way keeps it from going down, but cannot make it climb then.
+    const double spare =
+        std::clamp((now.most_load - d.climb_none) / (d.climb_full - d.climb_none), -0.5, 1.0);
+    const double most = steepest * spare * speed;
+    const double to_altitude =
+        c.climb + climb_to(c.altitude - now.altitude, d.climb_time, d.climb_load);
+    const double over_ground = climb_for_ground(c.track, c.side, k, now, env, d);
+    const double climb = std::clamp(
+        std::max(std::min(to_altitude, most), std::min(over_ground, std::max(most, 0.0))) / speed,
+        -steepest, steepest);
+    // turn_towards() turns in proportion to the error, so a steady turn has to aim ahead. Never
+    // past abeam: the shortest way to what lies behind is not level.
+    constexpr double kMostAside = 1.2;  // rad
+    const double aim = dm::wrap_pi(c.track + c.side / speed * d.turn_time - now.track);
+    const double track = now.track + std::clamp(aim, -kMostAside, kMostAside);
+    const sim::Vec3 level = now.ned.north * dm::cos(track) + now.ned.east * dm::sin(track);
+    const sim::Vec3 wanted = level * dm::cos(dm::asin(climb)) + now.up * climb;
+    const Lift lift =
+        turn_towards(k.velocity, wanted, now.up,
+                     {.time = d.turn_time, .side = side_of(d.bank), .vertical = d.climb_load});
+    m.lift = lift.direction;
+    m.load = lift.load;
+    m.upright = true;
+
+    set_throttle(m, p, c.slow, now.speeding_up, d.brake_at, d);
 }
 
 }  // namespace viper::ai
