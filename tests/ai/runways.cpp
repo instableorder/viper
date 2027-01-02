@@ -297,9 +297,20 @@ Report four_land(const Options& o, const ai::Formation& wedge) {
     return report;
 }
 
-// Somebody stands where one touches down: they wait, and land when that one has gone.
+// Somebody appears where one touches down, when the jet is already on the final: it goes around,
+// waits, and lands when they have gone.
 Report blocked(const Options& o) {
     Airfield field(o, kCalm);
+    const sim::Entity jet =
+        field.flying.pilots.spawn(field.world, field.at({-14500.0, 0.0}, 735.0, 280.0, kCalm));
+    ai::Pilots::land(field.world, jet);
+    const auto height = [&] {
+        sim::Vec3 up;
+        return kField.height_above(field.motion(jet).ecef, up);
+    };
+    while (height() > 100.0 && sim::seconds(field.world.tick()) < 300.0) {
+        field.step();
+    }
     const sim::Entity stands =
         field.flying.session.flight.spawn_ai(field.world, field.at({1200.0, 0.0}, 0.0, 0.0, kCalm));
     flight::Manoeuvre& m = field.world.ecs().get<flight::Manoeuvre>(stands);
@@ -307,20 +318,23 @@ Report blocked(const Options& o) {
     m.brake = 1.0;
     m.line_from = field.line.ecef_of({0.0, 0.0});
     m.line_along = field.line.along;
-    const sim::Entity jet =
-        field.flying.pilots.spawn(field.world, field.at({-16000.0, 0.0}, 735.0, 280.0, kCalm));
-    ai::Pilots::land(field.world, jet);
     double lowest = 1e9;
-    field.world.run_until(sim::Tick{400} * sim::kBaseRateHz);
+    bool around = false;
+    const sim::Tick until = field.world.tick() + sim::Tick{400} * sim::kBaseRateHz;
+    while (field.world.tick() < until) {
+        field.step();
+        lowest = std::min(lowest, height());
+        around = around || field.pilot(jet).phase == ai::RunwayPhase::ClimbOut;
+    }
     const bool waited = field.pilot(jet).phase == ai::RunwayPhase::Circle;
-    lowest =
-        std::min(lowest, sim::geo::to_geodetic(field.motion(jet).ecef).height.si() - kElevation);
     field.world.ecs().destroy(stands);
-    field.world.run_until(sim::Tick{900} * sim::kBaseRateHz);
+    field.world.run_until(until + sim::Tick{500} * sim::kBaseRateHz);
     const bool landed = field.air(jet).weight_on_wheels && field.speed(jet) < 0.5;
-    Report report{std::format("runway blocked: {} at {:.0f} ft, then {}\n",
-                              waited ? "waits" : "does not wait", lowest / kFeet,
+    Report report{std::format("runway blocked: {}, lowest {:.0f} ft, {}, then {}\n",
+                              around ? "goes around" : "does not go around", lowest / kFeet,
+                              waited ? "waits" : "does not wait",
                               landed ? "lands" : "does not land")};
+    report.check(around && lowest > 30.0, "runway blocked: goes around in time");
     report.check(waited && landed, "runway blocked: waits, and lands when it is free");
     return report;
 }
