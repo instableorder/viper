@@ -18,6 +18,7 @@
 #include <viper/ai/ground.hpp>
 #include <viper/ai/runway.hpp>
 #include <viper/ai/senses.hpp>
+#include <viper/ai/throttle.hpp>
 #include <viper/ai/traffic.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/mission/route.hpp>
@@ -39,7 +40,7 @@ struct Pilot {
     static constexpr sim::ComponentId kComponentId = world::component::kPilot;
     static constexpr std::string_view kComponentName = "ai.Pilot";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 3;  // 3: number, phase
+    static constexpr std::uint32_t kVersion = 4;  // 4: lane
 
     Task task = Task::Hold;
     // Task::Hold
@@ -53,9 +54,10 @@ struct Pilot {
     double begin_altitude = 0.0;  // m above mean sea level
     double side = 0.0;            // m
     bool arrived = false;         // at the last steerpoint: circling
-    // Task::TakeOff (`side` metres to the right of the centre line) and Task::Land
+    // Task::TakeOff and Task::Land
     RunwayPhase phase = RunwayPhase::Wait;
-    int number = 1;  // in the flight: in this order they take off and land
+    double lane = 0.0;  // m to the right of the centre line: where they roll
+    int number = 1;     // in the flight: in this order they take off and land
     // Any task
     double held_throttle = 0.0;   // what holds the speed, found while flying
     bool recovering = false;      // ground.hpp has the jet
@@ -74,6 +76,7 @@ struct Pilot {
         v("side", s.side);
         v("arrived", s.arrived);
         v("phase", s.phase);
+        v("lane", s.lane);
         v("number", s.number);
         v("held_throttle", s.held_throttle);
         v("recovering", s.recovering);
@@ -85,14 +88,12 @@ struct Pilot {
 // data/ai/f16_pilot.csv, all keys but those of the hands (flight/manoeuvre.hpp), and what
 // ground.hpp needs; SI units, angles in radians.
 struct PilotData {
-    double turn_time = 0.0;          // s, to point the flight path where it should
-    double bank = 0.0;               // rad, the most
-    double climb_time = 0.0;         // s, of the last part of a change of altitude
-    double climb_load = 0.0;         // m/s^2, to begin and end a climb
-    double climb_angle = 0.0;        // rad, the steepest
-    double throttle_gain = 0.0;      // for each m/s too slow
-    double throttle_integral = 0.0;  // the same for each second of it
-    double throttle_damping = 0.0;   // less for each m/s^2 it speeds up
+    double turn_time = 0.0;    // s, to point the flight path where it should
+    double bank = 0.0;         // rad, the most
+    double climb_time = 0.0;   // s, of the last part of a change of altitude
+    double climb_load = 0.0;   // m/s^2, to begin and end a climb
+    double climb_angle = 0.0;  // rad, the steepest
+    ThrottleData throttle;
     double brake_at = 0.0;           // m/s too fast: speed brake
     double slowest = 0.0;            // m/s, calibrated airspeed
     double climb_none = 0.0;         // g it could pull: with so few no climb
@@ -142,8 +143,9 @@ public:
                            int number);
 
     // Has a jet made by spawn() follow a lead, as this number of the flight. When the lead is gone
-    // (shot down, crashed), it flies the route it was given before, from the steerpoint the lead
-    // had selected, or holds its track without one. When the lead lands, it lands after them.
+    // (shot down, crashed), it flies the route it was given before, from the leg that is the
+    // shortest way from where it is, or holds its track without one. When the lead lands, it lands
+    // after them.
     void follow(sim::World& world, sim::Entity jet, sim::SimId lead, const Slot& slot,
                 int number = 2) const;
 

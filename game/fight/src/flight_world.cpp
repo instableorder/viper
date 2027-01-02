@@ -6,6 +6,7 @@
 #include <viper/sim/geo.hpp>
 #include <viper/sim/snapshot.hpp>
 #include <viper/world/components.hpp>
+#include <viper/world/runway.hpp>
 
 #include <algorithm>
 #include <array>
@@ -17,16 +18,12 @@ namespace {
 
 constexpr double kRadPerDeg = 0.017453292519943295;
 
-// Behind the player on the runway: 2 on the left, 3 on the right, 4 behind 3.
-constexpr std::array<ai::Slot, kMostWingmen> kLineUp{
-    {{.back = 40.0, .right = -15.0}, {.back = 40.0, .right = 15.0}, {.back = 80.0, .right = 15.0}}};
-
 void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start,
                    const mission::Route& route, const std::filesystem::path& data) {
     if (start.wingmen <= 0) {
         return;
     }
-    world.ecs().get<world::Runway>(world.ecs().create<world::Runway>()) = start.runway;
+    world.ecs().get<world::Runway>(world.ecs().create<world::Runway>()) = world::kNellis03L;
     const bool on_ground = !(start.spawn.altitude > 0.0);
     const sim::Ecs& ecs = world.ecs();
     const sim::Entity player = ecs.find(flying.session.flight.player());
@@ -38,12 +35,12 @@ void spawn_wingmen(sim::World& world, FlightWorld& flying, const Start& start,
     const double east = core::dm::sin(heading);
     const sim::Vec3 ahead = ned.north * north + ned.east * east;
     const sim::Vec3 right = ned.east * north - ned.north * east;
-    const ai::Formation formation = ai::load_formation(data / "ai" / "formations.csv", "wedge");
+    const std::filesystem::path formations = data / "ai" / "formations.csv";
+    const ai::Formation formation = ai::load_formation(formations, "wedge");
+    const ai::Formation begin = on_ground ? ai::load_formation(formations, "runway") : formation;
     std::array<sim::SimId, ai::kMostInFlight> flight{flying.session.flight.player()};
     for (int number = 2; number <= 1 + std::min(start.wingmen, kMostWingmen); ++number) {
-        const ai::Slot from_lead = ai::from_first(formation, number);
-        const ai::Slot& beside =
-            on_ground ? kLineUp[static_cast<std::size_t>(number - 2)] : from_lead;
+        const ai::Slot beside = ai::from_first(begin, number);
         const sim::geo::Geodetic place =
             sim::geo::to_geodetic(from + right * beside.right - ahead * beside.back);
         flight::Spawn spawn = start.spawn;

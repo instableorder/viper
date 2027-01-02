@@ -95,6 +95,9 @@ struct HandsData {
     double runway_climb = 0.0;          // for each degree the flight path is off
     double runway_flare = 0.0;          // the same in the flare
     double runway_climb_hold = 0.0;     // for each m/s and second the climb rate is off
+    double runway_held_most = 0.0;      // and no more than this
+    double runway_forward = 0.0;        // the most stick forward
+    double runway_aft = 0.0;            // and aft
     double runway_pitch = 0.0;          // for each degree the pitch is off
     double runway_pitch_damping = 0.0;  // for each deg/s of pitch
     double runway_across = 0.0;         // pedal for each metre beside the line
