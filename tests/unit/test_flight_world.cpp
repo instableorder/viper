@@ -5,6 +5,7 @@
 #include "test_harness.hpp"
 
 #include <viper/ai/pilot.hpp>
+#include <viper/ai/radio.hpp>
 #include <viper/avionics/navigation.hpp>
 #include <viper/avionics/radar.hpp>
 #include <viper/fight/fight.hpp>
@@ -113,6 +114,15 @@ fi::Start intercept() {
 
 std::vector<std::uint8_t> state_of(const fi::Start& start, const sim::Ground* ground = nullptr) {
     return fi::start_state(start, fs::path{VIPER_DATA_DIR}, ground);
+}
+
+// A state saved now goes on as this flight does.
+void check_goes_on_the_same(Game& game) {
+    Game saved;
+    CHECK(saved.load(sim::save_snapshot(game.world)));
+    game.fly(5);
+    saved.fly(5);
+    CHECK(saved.world.state_hash() == game.world.state_hash());
 }
 
 void check_start_over_another_flight(const viper::terrain::EnvironmentService* ground) {
@@ -275,7 +285,9 @@ VIPER_TEST("flight world: wingmen begin in a wedge, 2 on the left, 3 on the righ
     }
 }
 
-VIPER_TEST("flight world: without their lead wingmen fly on to the steerpoint he named last") {
+VIPER_TEST(
+    "flight world: without the player number 3 leads to the steerpoint he named last, then number "
+    "2") {
     fi::Start start = intercept();
     start.wingmen = 3;
     for (int i = 0; i < 4; ++i) {
@@ -317,11 +329,31 @@ VIPER_TEST("flight world: without their lead wingmen fly on to the steerpoint he
     const auto die = [&](sim::Entity e) { ecs.get<viper::world::Health>(e).dead = 1; };
     die(ecs.find(game.flying.session.flight.player()));
     game.fly(1);
-    CHECK(tasks() == (std::array{Task::Route, Task::Route, Task::Follow}));
-    CHECK(av::Navigation::of(game.world, ecs.sim_id(wingmen[0]))->selected == 3);
-    die(wingmen[1]);  // 4 has nobody left
+    CHECK(tasks() == (std::array{Task::Follow, Task::Route, Task::Follow}));
+    const auto lead_of = [&](std::size_t i) {
+        return ecs.get<viper::ai::Following>(wingmen[i]).lead;
+    };
+    const auto next = [&](std::size_t i) {
+        return av::Navigation::of(game.world, ecs.sim_id(wingmen[i]))->selected;
+    };
+    CHECK(lead_of(0) == ecs.sim_id(wingmen[1]) && lead_of(2) == ecs.sim_id(wingmen[1]));
+    CHECK(next(1) == 3);
+    check_goes_on_the_same(game);
+
+    die(wingmen[1]);
     game.fly(1);
-    CHECK(tasks()[2] == Task::Route);
+    CHECK(tasks()[0] == Task::Route && tasks()[2] == Task::Follow);
+    CHECK(lead_of(2) == ecs.sim_id(wingmen[0]) && next(0) == 3);
+    die(wingmen[0]);  // 4 has nobody left
+    game.fly(1);
+    CHECK(tasks()[2] == Task::Route && next(2) == 3);
+
+    std::vector<std::string> said;
+    for (const viper::ai::Call& call : viper::ai::calls_since(ecs, 0)) {
+        said.push_back(viper::ai::text_of(call));
+    }
+    CHECK(said == (std::vector<std::string>{"1 is down", "3 has the lead", "3 is down",
+                                            "2 has the lead", "2 is down"}));
 }
 
 VIPER_TEST("flight world: wingmen go on bit for bit from a state saved in flight") {
@@ -384,15 +416,6 @@ std::array<viper::ai::Task, 3> tasks_of(const Game& game) {
         all[i] = ecs.get<viper::ai::Pilot>(wingmen[i]).task;
     }
     return all;
-}
-
-// A state saved now goes on as this flight does.
-void check_goes_on_the_same(Game& game) {
-    Game saved;
-    CHECK(saved.load(sim::save_snapshot(game.world)));
-    game.fly(5);
-    saved.fly(5);
-    CHECK(saved.world.state_hash() == game.world.state_hash());
 }
 
 }  // namespace

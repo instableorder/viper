@@ -195,48 +195,42 @@ VIPER_TEST("senses: a wingman who loses the lead says so, hears where he is, and
     CHECK(!f.blind && words(game) == (std::vector{ai::Word::Blind, ai::Word::Visual}));
 }
 
-VIPER_TEST(
-    "implied radio: the flight hears where the lead goes, also behind a mountain, and no one "
-    "else") {
-    Game game;
-    sim::Ecs& ecs = game.world.ecs();
+VIPER_TEST("implied radio: a wingman hears where the lead goes, also behind a mountain") {
     viper::mission::Route route(4);
     for (std::size_t i = 0; i < route.size(); ++i) {
         route[i].lat_deg = 36.3 + 0.3 * static_cast<double>(i);
         route[i].lon_deg = kLon;
         route[i].altitude_ft = 20'000.0;
     }
-    viper::mission::Route other_route = route;
-    other_route[3].lon_deg = kLon + 1.0;
-    const auto spawn = [&](double north) {
-        return game.flying.pilots.spawn(game.world, Game::at(north, -400.0));
-    };
-    const sim::Entity lead = game.flying.pilots.spawn(game.world, Game::at(0.0, 400.0));
-    game.flying.pilots.fly_route(game.world, lead, route, 4, 0.0);
-    const sim::Entity same = spawn(-900.0);
-    ai::Pilots::give_route(game.world, same, route, 1);
-    const sim::Entity another = spawn(-1800.0);
-    ai::Pilots::give_route(game.world, another, other_route, 1);
-    const sim::Entity stranger = spawn(-2700.0);
-    int number = 2;
-    for (const sim::Entity jet : {same, another}) {
-        game.flying.pilots.follow(game.world, jet, ecs.sim_id(lead), {.back = 900.0}, number++);
-    }
-    game.run(1.0);
-    const auto heard = [&](sim::Entity jet) {
-        const ai::HeardOfFlight& all = ecs.get<ai::Senses>(jet).heard;
-        return std::ranges::find(all, ecs.sim_id(lead), &ai::Heard::from) != all.end();
-    };
-    CHECK(heard(same) && heard(another) && !heard(stranger));
-
+    viper::mission::Route other = route;
+    other[3].lon_deg = kLon + 1.0;
     // Nobody sees the lead die. His last word counts, if one has the steerpoint.
-    ecs.get<viper::world::Health>(lead).dead = 1;
-    game.run(13.0);
-    const auto next = [&](sim::Entity jet) {
+    const auto next_without_lead = [&](const viper::mission::Route& own) {
+        Game game;
+        sim::Ecs& ecs = game.world.ecs();
+        const sim::Entity lead = game.flying.pilots.spawn(game.world, Game::at(0.0, 400.0));
+        game.flying.pilots.fly_route(game.world, lead, route, 4, 0.0);
+        const sim::Entity jet = game.flying.pilots.spawn(game.world, Game::at(-900.0, -400.0));
+        ai::Pilots::give_route(game.world, jet, own, 1);
+        game.flying.pilots.follow(game.world, jet, ecs.sim_id(lead), {.back = 900.0});
+        const sim::Entity stranger =
+            game.flying.pilots.spawn(game.world, Game::at(-2700.0, -400.0));
+        game.run(1.0);
+        const auto heard = [&](sim::Entity who) {
+            const ai::HeardOfFlight& all = ecs.get<ai::Senses>(who).heard;
+            return std::ranges::find(all, ecs.sim_id(lead), &ai::Heard::from) != all.end();
+        };
+        CHECK(heard(jet) && !heard(stranger));
+        ecs.get<viper::world::Health>(lead).dead = 1;
+        game.run(7.0);
+        CHECK(!ecs.get<ai::Senses>(jet).down[0]);
+        game.run(6.0);
+        CHECK(ecs.get<ai::Senses>(jet).down[0]);
+        CHECK(ecs.get<ai::Pilot>(jet).task == ai::Task::Route);
         return viper::avionics::Navigation::of(game.world, ecs.sim_id(jet))->selected + 1;
     };
-    CHECK(ecs.get<ai::Pilot>(same).task == ai::Task::Route && next(same) == 4);
-    CHECK(ecs.get<ai::Pilot>(another).task == ai::Task::Route && next(another) == 1);
+    CHECK(next_without_lead(route) == 4);
+    CHECK(next_without_lead(other) == 1);
 }
 
 VIPER_TEST("radio: calls as text, and only the last ones are kept") {
@@ -248,6 +242,11 @@ VIPER_TEST("radio: calls as text, and only the last ones are kept") {
     CHECK(ai::text_of(call) == "3, tally, twelve o'clock, 1 mile");
     call.word = ai::Word::Blind;
     CHECK(ai::text_of(call) == "3, blind");
+    call.word = ai::Word::Lead;
+    CHECK(ai::text_of(call) == "3 has the lead");
+    call.word = ai::Word::Down;
+    call.whom = 1;
+    CHECK(ai::text_of(call) == "1 is down");
 
     sim::Ecs ecs;
     ecs.register_component<ai::Radio>();

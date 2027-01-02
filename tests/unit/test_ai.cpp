@@ -324,6 +324,37 @@ VIPER_TEST("runway line: along, across and back, and it points the way one lands
     CHECK(near(at.along, 1200.0, 0.01) && near(at.across, -15.0, 0.01));
 }
 
+VIPER_TEST("ai pilot: who is shot down while waiting to land does not keep the next one waiting") {
+    const auto comes_in = [](bool first_is_dead) {
+        Game game;
+        game.flying.session.flight.populate(game.world, in_the_air());
+        sim::Ecs& ecs = game.world.ecs();
+        ecs.get<viper::world::Runway>(ecs.create<viper::world::Runway>()) =
+            viper::world::kNellis03L;
+        const viper::world::RunwayLine line{viper::world::kNellis03L};
+        const auto before_the_runway = [&](double metres, double height) {
+            constexpr double kDegPerRad = 57.29577951308232;
+            const sim::geo::Geodetic at = sim::geo::to_geodetic(line.ecef_of({-metres, 0.0}));
+            fl::Spawn spawn;
+            spawn.lat_deg = at.latitude.si() * kDegPerRad;
+            spawn.lon_deg = at.longitude.si() * kDegPerRad;
+            spawn.heading_deg = line.heading * kDegPerRad;
+            spawn.altitude = spawn.elevation + height;
+            spawn.tas = 144.0;
+            const sim::Entity jet = game.flying.pilots.spawn(game.world, spawn);
+            ai::Pilots::land(game.world, jet);
+            return jet;
+        };
+        const sim::Entity first = before_the_runway(40'000.0, 3000.0);
+        const sim::Entity next = before_the_runway(15'000.0, 735.0);
+        ecs.get<viper::world::Health>(first).dead = first_is_dead ? 1 : 0;
+        game.world.run_until(sim::Tick{5} * sim::kBaseRateHz);
+        return ecs.get<ai::Pilot>(next).phase == ai::RunwayPhase::Final;
+    };
+    CHECK(!comes_in(false));
+    CHECK(comes_in(true));
+}
+
 VIPER_TEST("ai pilot: a route that ends at the runway ends with a landing, another does not") {
     Game game;
     game.flying.session.flight.populate(game.world, in_the_air());

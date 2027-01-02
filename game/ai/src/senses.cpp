@@ -173,7 +173,8 @@ std::optional<Contact> sense(const sim::Ecs& ecs, sim::Entity jet, sim::Entity o
                     .velocity = last->velocity};
     }
     const bool stands = sim::norm(c.motion.velocity) < kStanding && on_ground(env, c.motion.ecef);
-    c.out = stands || (seen && !lives);
+    c.dead = seen && !lives;
+    c.out = stands || c.dead;
     return c;
 }
 
@@ -186,6 +187,7 @@ Said words_of(sim::World& world, sim::Entity speaker) {
         const Pilot& p = ecs.get<Pilot>(speaker);
         said.number = p.number;
         said.lands = p.task == Task::Land;
+        said.down = ecs.get<Senses>(speaker).down;
         leads = p.task == Task::Route;
     } else if (ecs.has<flight::PilotControls>(speaker)) {
         said.gear_down = ecs.get<flight::PilotControls>(speaker).gear_down;
@@ -211,6 +213,24 @@ void listen(sim::World& world, sim::Entity jet, sim::Entity other, Senses& sense
         heard = std::ranges::min_element(senses.heard, {}, &Heard::tick);
     }
     *heard = {.from = from, .tick = world.tick(), .said = words_of(world, other)};
+    for (std::size_t i = 0; i < senses.down.size(); ++i) {
+        senses.down[i] = senses.down[i] || heard->said.down[i];
+    }
+}
+
+// Whom of the flight they see dead or hear no more.
+Downed find_down(const Known& known, Senses& senses) {
+    Downed found{};
+    for (const Heard& h : senses.heard) {
+        const auto i = static_cast<std::size_t>(h.said.number - 1);
+        if (!h.from.valid() || i >= found.size() || senses.down[i]) {
+            continue;
+        }
+        const Contact* const contact = known.find(h.from);
+        found[i] = contact == nullptr || contact->dead;
+        senses.down[i] = found[i];
+    }
+    return found;
 }
 
 // Those who wait to land and come before this one.
@@ -219,7 +239,7 @@ int waiting_before(const sim::Ecs& ecs, sim::SimId id, int number) {
     ecs.each<Pilot>([&](sim::Entity e, const Pilot& p) {
         const bool before = p.number < number || (p.number == number && ecs.sim_id(e) < id);
         const bool waits = p.phase == RunwayPhase::Circle || p.phase == RunwayPhase::ClimbOut;
-        waiting += p.task == Task::Land && waits && before ? 1 : 0;
+        waiting += p.task == Task::Land && waits && before && !dead(ecs, e) ? 1 : 0;
     });
     return waiting;
 }
@@ -269,6 +289,22 @@ const Contact* Known::find(sim::SimId who) const noexcept {
 const Said* Known::said_by(sim::SimId who) const noexcept {
     const auto it = std::ranges::find(flight, who, &Heard::from);
     return it != flight.end() ? &it->said : nullptr;
+}
+
+bool Known::is_down(sim::SimId who) const noexcept {
+    const Said* const said = said_by(who);
+    const auto i = said != nullptr ? static_cast<std::size_t>(said->number - 1) : down.size();
+    return i < down.size() && down[i];
+}
+
+const Contact* Known::mate(int number) const noexcept {
+    const auto it = std::ranges::find_if(
+        flight, [&](const Heard& h) { return h.from.valid() && h.said.number == number; });
+    if (it == flight.end() || is_down(it->from)) {
+        return nullptr;
+    }
+    const Contact* const contact = find(it->from);
+    return contact != nullptr && !contact->out ? contact : nullptr;
 }
 
 SensesData SensesData::load(const std::map<std::string, double>& pilot) {
@@ -328,7 +364,9 @@ Known look_around(sim::World& world, sim::Entity jet, const world::Environment& 
             known.aircraft.push_back(*c);
         }
     }
+    known.found_down = find_down(known, senses);
     known.flight = senses.heard;
+    known.down = senses.down;
     if (field != nullptr) {
         ask_tower(known, ecs, jet, *field, d);
     }

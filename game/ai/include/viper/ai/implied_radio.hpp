@@ -15,6 +15,9 @@
 
 namespace viper::ai {
 
+// Who of a flight is known to be shot down or crashed: number 1 first.
+using Downed = std::array<bool, static_cast<std::size_t>(kMostInFlight)>;
+
 struct Said {
     int number = 1;          // theirs in the flight
     bool lands = false;      // an AI pilot who lands
@@ -23,6 +26,7 @@ struct Said {
     // have another route. 0: they follow, or have none.
     int steerpoint = 0;
     Place place;
+    Downed down{};  // whom they know to be
 };
 
 struct Heard {

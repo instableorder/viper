@@ -32,6 +32,8 @@ std::string text_of(const Call& call) {
     switch (call.word) {
         case Word::Blind: return std::format("{}, blind", call.number);
         case Word::Visual: return std::format("{}, visual", call.number);
+        case Word::Down: return std::format("{} is down", call.whom);
+        case Word::Lead: return std::format("{} has the lead", call.number);
         case Word::Tally: break;
     }
     const auto hour = static_cast<std::size_t>(std::clamp(call.clock, 1, 12) - 1);
