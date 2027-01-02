@@ -11,8 +11,8 @@
 // routes: on the example route, around corners and over a ridge (routes.cpp).
 // formations: wingmen with a lead, rejoining, and keeping apart (formations.cpp).
 // runways: taking off and landing, alone and as a flight (runways.cpp).
-// senses: wingmen who have lost their lead, and what looking around costs (senses.cpp).
-// cost: what 16 of them take of a tick.
+// senses: wingmen who have lost their lead (senses.cpp).
+// cost: what 16 of them take of a tick, and 32 who see each other.
 //
 // Exit code 0 when every check passes, 1 otherwise.
 #include "bench.hpp"
@@ -297,10 +297,11 @@ bool cost(const Options& o) {
         kTicks;
     std::printf("cost: %d AI pilots and the player, %.0f us a tick\n", kJets, us);
 #if defined(NDEBUG)
-    return check(us < 500.0, "16 AI pilots stay under 0.5 ms a tick");
+    const bool ok = check(us < 500.0, "16 AI pilots stay under 0.5 ms a tick");
 #else
-    return true;
+    const bool ok = true;
 #endif
+    return cost_of_looking(o) && ok;
 }
 
 }  // namespace

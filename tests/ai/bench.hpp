@@ -156,6 +156,9 @@ inline bool print(Reports& reports) {
 [[nodiscard]] bool all_runways(const Options& o);
 // What pilots see, and what they do when they have lost their lead (senses.cpp).
 [[nodiscard]] bool all_senses(const Options& o);
+// Many pilots within sight of each other, over the real terrain: what they take of a tick. Part of
+// `cost`, which runs alone: other tests would take time from it.
+[[nodiscard]] bool cost_of_looking(const Options& o);
 // Measures it anew and writes it. False if the file cannot be written.
 [[nodiscard]] bool write_load_table(const Options& o);
 

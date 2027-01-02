@@ -147,7 +147,35 @@ Report lead_is_shot_down(const Options& o, const ai::Formation& wedge) {
     return report;
 }
 
-// Many pilots within sight of each other, over the real terrain.
+}  // namespace
+
+bool all_senses(const Options& o) {
+    const ai::Formation wedge = ai::load_formation(o.data / "ai" / "formations.csv", "wedge");
+    constexpr std::array<Loss, 4> kLosses{{
+        {"ridge", 5000.0, 1100.0, 12000.0, 0.0, false, true},
+        {"far", 20000.0, 5000.0, 0.0, 15000.0, false, true},
+        {"dark", 20000.0, 5000.0, 0.0, 4000.0, true, true},
+        {"by day", 20000.0, 5000.0, 0.0, 4000.0, false, false},
+    }};
+    Reports reports;
+    reports.push_back(std::async(std::launch::deferred, [] {
+        return Report{
+            "lead lost: s blind, s until in place after all see again (changes of mind); "
+            "nearest two and lowest, ft\n"};
+    }));
+    for (const Loss& loss : kLosses) {
+        if (wanted(o, loss.name)) {
+            reports.push_back(std::async(
+                std::launch::async, [&o, &wedge, &loss] { return loses_lead(o, wedge, loss); }));
+        }
+    }
+    if (wanted(o, "shot down")) {
+        reports.push_back(
+            std::async(std::launch::async, [&o, &wedge] { return lead_is_shot_down(o, wedge); }));
+    }
+    return print(reports);
+}
+
 bool cost_of_looking(const Options& o) {
     terrain::Theatre theatre;
     std::string error;
@@ -182,36 +210,6 @@ bool cost_of_looking(const Options& o) {
 #else
     return true;
 #endif
-}
-
-}  // namespace
-
-bool all_senses(const Options& o) {
-    const ai::Formation wedge = ai::load_formation(o.data / "ai" / "formations.csv", "wedge");
-    constexpr std::array<Loss, 4> kLosses{{
-        {"ridge", 5000.0, 1100.0, 12000.0, 0.0, false, true},
-        {"far", 20000.0, 5000.0, 0.0, 15000.0, false, true},
-        {"dark", 20000.0, 5000.0, 0.0, 4000.0, true, true},
-        {"by day", 20000.0, 5000.0, 0.0, 4000.0, false, false},
-    }};
-    Reports reports;
-    reports.push_back(std::async(std::launch::deferred, [] {
-        return Report{
-            "lead lost: s blind, s until in place after all see again (changes of mind); "
-            "nearest two and lowest, ft\n"};
-    }));
-    for (const Loss& loss : kLosses) {
-        if (wanted(o, loss.name)) {
-            reports.push_back(std::async(
-                std::launch::async, [&o, &wedge, &loss] { return loses_lead(o, wedge, loss); }));
-        }
-    }
-    if (wanted(o, "shot down")) {
-        reports.push_back(
-            std::async(std::launch::async, [&o, &wedge] { return lead_is_shot_down(o, wedge); }));
-    }
-    const bool ok = print(reports);
-    return !wanted(o, "looking") || cost_of_looking(o) ? ok : false;
 }
 
 }  // namespace viper::ai_bench
