@@ -250,16 +250,18 @@
 // around, wheel to zoom, keypad 4/6/8/2 to slew the head, keypad 5 to centre (bindable as
 // view_centre). Flight world: Esc the pause menu, and the bindings (defaults: arrows stick, Z/X
 // rudder, Page Up/Down throttle, G gear, B speed brake, W wheel brakes, E and Q next and previous
-// steerpoint, D the DED's page about it, P pause without a menu, F2 binding screen). Testbed: Page
-// Up/Down throttle, arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save
-// FILE, pause, resume, timescale X, fullscreen, quit; in the flight world also load FILE (a new
-// flight that begins with a snapshot), restart (the last flight from its beginning) and ui reload
-// (read the menus again).
+// steerpoint, D the DED's page about it, V the view from behind the next wingman or bandit, Shift+V
+// the previous one, P pause without a menu, F2 binding screen). Testbed: Page Up/Down throttle,
+// arrows pitch and roll, Pause pause. Console: help, set/get/reset tunables, save FILE, pause,
+// resume, timescale X, fullscreen, quit; in the flight world also load FILE (a new flight that
+// begins with a snapshot), restart (the last flight from its beginning) and ui reload (read the
+// menus again).
 //
 // Recordings of the flight world replay with
 //   viper_headless --world flight --replay FILE
 #include "bench_run.hpp"
 #include "binding_screen.hpp"
+#include "chase_camera.hpp"
 #include "departures.hpp"
 #include "flights.hpp"
 #include "frame_record.hpp"
@@ -1686,6 +1688,8 @@ int main(int argc, char** argv) {
     bool mirror = o.mirror;               // console: render mirror on (a second view)
     render::clouds::Weather sky = o.sky;  // the one wanted; changed from the console and F5
     viper::app::ViewControl view;
+    viper::app::ChaseCamera chase;
+    std::optional<viper::app::ChaseCamera::Step> chase_step;  // V was pressed
     if (cockpit_eye) {
         view.design_eye = *cockpit_eye;
     }
@@ -1696,6 +1700,25 @@ int main(int argc, char** argv) {
         view.free = v.view;
     };
     look_as(o);
+    const auto leave_chase = [&] {
+        if (chase.on()) {
+            chase.stop();
+            view.free.reset();
+        }
+    };
+    const auto above_ground = [&](viper::app::FreeCamera c) {
+        if (environment) {
+            constexpr double kAbove = 6.0;  // ft
+            const double ground =
+                environment->elevation_msl(sim::degrees(c.lat_deg), sim::degrees(c.lon_deg));
+            c.alt_ft = std::max(c.alt_ft, sim::to_feet(sim::metres(ground)) + kAbove);
+        }
+        return c;
+    };
+    const auto centre_view = [&] {
+        chase.home();
+        view.centre();
+    };
 
     // Between the menus and flying; all with the sim thread's mutex held.
     double covered_since = 0.0;
@@ -1732,6 +1755,7 @@ int main(int argc, char** argv) {
     const auto after_start = [&](const sim::LoadResult& begun_now) {
         if (begun_now.ok) {
             forget_last_flight();
+            leave_chase();
             view.centre();
         }
         if (!menu) {
@@ -2195,6 +2219,7 @@ int main(int argc, char** argv) {
                 case flight::action::kMarkLog:
                 case flight::action::kViewCentre:
                 case flight::action::kDedSteerpoint:
+                case flight::action::kViewChase:
                 case flight::action::kBindingScreen: local_actions.push_back(e.action); break;
                 default: break;
             }
@@ -2358,6 +2383,9 @@ int main(int argc, char** argv) {
                     if (mouse_look && model_viewer) {
                         model_viewer->orbit(static_cast<double>(ev.motion.xrel),
                                             static_cast<double>(ev.motion.yrel));
+                    } else if (mouse_look && chase.on()) {
+                        chase.orbit(static_cast<double>(ev.motion.xrel),
+                                    static_cast<double>(ev.motion.yrel));
                     } else if (mouse_look) {
                         view.look(static_cast<double>(ev.motion.xrel),
                                   static_cast<double>(ev.motion.yrel));
@@ -2366,6 +2394,8 @@ int main(int argc, char** argv) {
                 case SDL_EVENT_MOUSE_WHEEL:
                     if (!ui_wants && model_viewer) {
                         model_viewer->zoom(static_cast<double>(ev.wheel.y));
+                    } else if (!ui_wants && !in_menu && chase.on()) {
+                        chase.zoom(static_cast<double>(ev.wheel.y));
                     } else if (!ui_wants && !in_menu) {
                         view.zoom(static_cast<double>(ev.wheel.y));
                     }
@@ -2396,7 +2426,7 @@ int main(int argc, char** argv) {
                         shot_wanted = shot;
                         recording.keep();
                     } else if (!ui_wants && !ev.key.repeat && ev.key.key == SDLK_KP_5) {
-                        view.centre();
+                        centre_view();
                     } else if (ui_wants || game) {
                         break;  // the flight world's keys come from the bindings
                     } else if (model_viewer) {
@@ -2451,7 +2481,11 @@ int main(int argc, char** argv) {
                 } else if (action == flight::action::kMarkLog) {
                     mark_log();
                 } else if (action == flight::action::kViewCentre) {
-                    view.centre();
+                    centre_view();
+                } else if (action == flight::action::kViewChase) {
+                    using Step = viper::app::ChaseCamera::Step;
+                    const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+                    chase_step = shift ? Step::Previous : Step::Next;
                 } else if (action == flight::action::kDedSteerpoint) {
                     ded_steerpoint = !ded_steerpoint;
                 }
@@ -2536,7 +2570,7 @@ int main(int argc, char** argv) {
                 (keys[SDL_SCANCODE_KP_6] ? 1.0 : 0.0) - (keys[SDL_SCANCODE_KP_4] ? 1.0 : 0.0);
             const double sy =
                 (keys[SDL_SCANCODE_KP_8] ? 1.0 : 0.0) - (keys[SDL_SCANCODE_KP_2] ? 1.0 : 0.0);
-            if (sx != 0.0 || sy != 0.0) {
+            if ((sx != 0.0 || sy != 0.0) && !chase.on()) {
                 view.slew(sx, sy, frame_dt);
             }
         }
@@ -2739,6 +2773,20 @@ int main(int argc, char** argv) {
                                                        c->heading_deg};
                 }
             }
+            // Not over a camera of the command line.
+            if (chase_step && (chase.on() || !view.free)) {
+                view.centre();
+                chase.step(jet_now.entities, jet_now.player.id.value, *chase_step);
+                view.free.reset();
+            }
+            chase_step.reset();
+            if (chase.on()) {
+                chase.follow(jet_now.entities, frame_dt);
+                view.free.reset();
+                if (chase.on()) {
+                    view.free = above_ground(chase.camera());
+                }
+            }
             // Behind a screen that hides it, the world is drawn until it has loaded and no longer.
             const bool world_hidden =
                 menu && menu->hides_the_world() && frames_settled >= kSettledFrames;
@@ -2835,9 +2883,10 @@ int main(int argc, char** argv) {
                 }
                 if (bandit_model) {
                     for (const sim::EntityPose& e : jet_now.entities) {
-                        const bool wingman =
-                            e.kind == flight::kind::kF16 && e.id != jet_now.player.id.value;
-                        if (wingman || e.kind == flight::kind::kBandit) {
+                        const bool from_inside = e.id == jet_now.player.id.value && !chase.on();
+                        const bool aircraft =
+                            e.kind == flight::kind::kF16 || e.kind == flight::kind::kBandit;
+                        if (aircraft && !from_inside) {
                             scene.models.push_back(
                                 {*bandit_model, e.ecef, render::to_matrix(e.attitude), {}});
                         }
@@ -2955,7 +3004,8 @@ int main(int argc, char** argv) {
                         ss->indirect_count ? "indirect count" : "no drawIndirectCount"));
             }
             if (view.free) {
-                overlay.emplace_back("camera", "free (--view)");
+                overlay.emplace_back(
+                    "camera", chase.on() ? "behind another aircraft (V: next)" : "free (--view)");
             }
             if (xr_session) {
                 const VkExtent2D e = xr_session->eye_extent();

@@ -91,6 +91,7 @@ inline constexpr std::size_t kMarkLog = 20;
 inline constexpr std::size_t kViewCentre = 21;
 // 22 and 23: the next and the previous steerpoint, with a command of their own.
 inline constexpr std::size_t kDedSteerpoint = 24;  // local
+inline constexpr std::size_t kViewChase = 25;      // local
 }  // namespace action
 
 [[nodiscard]] const input::ControlSet& control_set();
