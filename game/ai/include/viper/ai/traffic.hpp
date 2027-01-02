@@ -1,9 +1,9 @@
 // Keeps an AI pilot away from other aircraft. It sees a manoeuvre after the pilot and before the
 // ground rule (ground.hpp), which has the last word.
 //
-// It looks a few seconds ahead, and if another aircraft will pass too near, it pulls away from
-// where that will be, across its own path. What is too near grows with the closure, so that a
-// wingman may sit beside a lead and nobody passes close by at speed.
+// If another aircraft will pass too near in the next seconds, it pulls away from where that will
+// be, across its own path. What is too near grows with the closure, so that a wingman may sit
+// beside a lead.
 #pragma once
 
 #include <viper/ai/formation.hpp>

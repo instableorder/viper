@@ -11,7 +11,7 @@ namespace viper::ai {
 namespace {
 
 constexpr double kStep = 0.1;   // s
-constexpr double kTurns = 1.0;  // s: so long both are taken to go on turning as they do
+constexpr double kTurns = 1.0;  // s, for which both are taken to go on turning
 
 struct Pass {
     double distance = 0.0;  // m, the least
@@ -66,7 +66,7 @@ bool keep_apart(flight::Manoeuvre& m, const Motion& me, std::span<const Motion> 
         if (pass.distance >= enough) {
             continue;
         }
-        // Straight at each other there is no away: everybody to their right and up.
+        // Head-on there is no away: everybody to their right and up.
         constexpr double kNowhere = 3.0;  // m
         constexpr double kSoonest = 0.4;  // s
         sim::Vec3 from = across(-pass.where);

@@ -74,7 +74,7 @@ Motion place_of(const Motion& lead, const Slot& slot, const sim::Vec3& up, const
         along = path * dm::cos(arc) - inward * dm::sin(arc);
     }
 
-    // And aside, straight up or down not at all.
+    // Aside; straight up or down not at all.
     const double to_the_right = -sim::dot(turn, up);  // rad/s
     double right = slot.right;
     if (right * to_the_right > 0.0) {
@@ -112,8 +112,8 @@ Wish wish_of(const Motion& lead, const Motion& place, const world::Kinematics& k
     const sim::Vec3 path = k.velocity / speed;
     const double lead_speed = std::max(sim::norm(lead.velocity), 1.0);
 
-    // Near: as the place moves, and towards it: along the path as fast as engine and brake can undo
-    // it, across as the wings can.
+    // Near: as the place moves, plus closure: along the path what engine and brake can undo, across
+    // it what the wings can.
     const double behind = sim::dot(missing, path);
     const sim::Vec3 aside = missing - path * behind;
     const double off = sim::norm(aside);
@@ -122,8 +122,8 @@ Wish wish_of(const Motion& lead, const Motion& place, const world::Kinematics& k
     if (off > 1e-3) {
         matched += aside / off * std::min(climb_to(off, d.time, d.turn), d.closure);
     }
-    // Far: straight to where it will be, faster the farther ahead it is. One who is ahead of it
-    // turns back without slowing down.
+    // Far: straight to where it will be, faster the farther ahead it is. To turn back to it, no
+    // slowing down.
     constexpr double kMostLead = 2.5;     // s
     constexpr double kCatchUp = 15.0;     // s
     constexpr double kMostSlower = 40.0;  // m/s
@@ -145,7 +145,7 @@ Wish wish_of(const Motion& lead, const Motion& place, const world::Kinematics& k
 void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k,
             const Flying& now, const world::Environment& env, const PilotData& data) {
     const FormationData& d = data.formation;
-    // What they saw a moment ago, and where that has led meanwhile.
+    // The lead as seen `reaction` ago, moved on to now.
     const auto late = std::min<std::uint32_t>(
         static_cast<std::uint32_t>(std::floor(d.reaction / kThinkSeconds + 0.5)), f.seen - 1);
     Motion lead = f.motion[f.motion.size() - 1 - late];
@@ -163,11 +163,11 @@ void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kin
     const double far = wish.far;
     sim::Vec3 wanted = wish.velocity;
 
-    // Not up after him without the speed for it: an F-16 that hangs at the top of a loop falls into
-    // a deep stall and does not come out of it. And over the ground, whatever he does.
+    // No climb after the lead without the speed for it: an F-16 that hangs at the top of a loop
+    // falls into a deep stall and never comes out. And over the ground, whatever the lead does.
     const double spare =
         (now.most_load - data.climb_none) / std::max(d.reserve - data.climb_none, 0.1);
-    // The climb that in kAhead seconds leaves it the speed to pull climb_full, without the engine.
+    // After kAhead seconds of the steepest climb, without engine, it can still pull climb_full.
     constexpr double kAhead = 7.0;  // s
     const double to_spend =
         speed * speed * (1.0 - data.climb_full / std::max(now.most_load, 0.5)) / (2.0 * fm::kG0);
@@ -181,9 +181,8 @@ void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kin
                                  std::min(over_ground, std::max(most_climb, 0.0))) -
                         climb);
 
-    // Across the path what is missing of the velocity. For a place behind it is a level turn, as
-    // tight as there is: straight behind nothing would be missing across, and over the top there is
-    // mostly no speed to get.
+    // What the velocity lacks across the path. To go back, a level turn as tight as possible:
+    // straight behind, nothing would be missing across, and over the top it lacks the speed.
     const double ahead_of_me = sim::dot(wanted, path);
     sim::Vec3 across = wanted - path * ahead_of_me;
     const sim::Vec3 right = sim::cross(path, now.up);
@@ -194,7 +193,7 @@ void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kin
     const sim::Vec3 turning = across / d.match;
     const sim::Vec3 pull = turning + place.acceleration * (1.0 - far) + now.up * fm::kG0;
     const sim::Vec3 lift = pull - path * sim::dot(pull, path);
-    // No more g than it takes: who pulls hard for every metre has no speed left to follow with.
+    // Limited g: who pulls hard for every metre has no speed left to follow with.
     constexpr double kUsual = 2.5;      // g, always allowed
     constexpr double kForSpeed = 0.08;  // g for each m/s faster than the lead, less if slower
     constexpr double kMostLoad = 7.0;   // g
@@ -215,11 +214,11 @@ void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kin
     m.upright = lead_load < kCalm && distance < kInPlace;
 
     const double along = sim::dot(wanted, path) * (1.0 - far) + wish.far_speed * far;
-    // Nor does it get so slow with one who turns hard that it has no g in reserve.
+    // With a lead who turns hard it stays fast enough to have g in reserve.
     const double by_air = (data.slowest - now.calibrated) / std::max(now.calibrated, 1.0);
     const double by_load = std::sqrt(d.reserve / std::max(now.most_load, 0.5)) - 1.0;
     const double too_slow = now.speed * (lead_load < kCalm ? by_air : std::max(by_air, by_load));
-    // With one who turns hard it needs every knot, whatever it costs in closure.
+    // And there it needs every knot, whatever the closure.
     constexpr double kBrakeLate = 15.0;  // m/s
     set_throttle(m, p, std::max(along - speed, too_slow),
                  now.speeding_up - sim::dot(place.acceleration, path) * (1.0 - far),

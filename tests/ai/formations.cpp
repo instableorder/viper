@@ -36,8 +36,8 @@ double alpha_of(const Range& range, sim::Entity jet) {
         .alpha_deg;
 }
 
-// What one flight of the bench has to say. The flights have nothing to do with each other, so they
-// fly at the same time, and what they say is printed in order.
+// What one flight has to say. The flights are independent: they fly at the same time and are
+// printed in order.
 struct Report {
     std::string text;
     bool ok = true;
@@ -116,7 +116,6 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
          [](double, Lead&, flight::Manoeuvre& m, const world::Kinematics& k) {
              const Frame now = frame_of(k);
              const sim::Vec3 top = sim::rotate(k.attitude, {0.0, 0.0, -1.0});
-             // Round and round, always towards its own top.
              m.lift = sim::normalized(top - now.path * sim::dot(top, now.path));
              m.load = 4.0;
              m.throttle = 1.0;

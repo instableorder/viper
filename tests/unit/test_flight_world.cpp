@@ -347,7 +347,6 @@ VIPER_TEST("flight world: no wingmen on the runway, and none left from the last 
     CHECK(game.count(fl::kind::kF16, fl::kind::kF16) == 1);
     game.fly(1);
 
-    // The same flight again is the same for the wingmen, too.
     CHECK(game.load(state_of(air)));
     game.fly(5);
     Game fresh;

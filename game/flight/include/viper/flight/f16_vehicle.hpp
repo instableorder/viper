@@ -65,9 +65,8 @@ public:
     // entity. Returns a null entity if the world already has it.
     sim::Entity spawn(sim::World& world, const Spawn& spawn);
 
-    // Another jet, in the air or on the ground, in the same way; it flies straight
-    // until somebody writes its Manoeuvre. Its elevation, wind and date are the
-    // player's: those of `spawn` do not count.
+    // Another jet, placed in the same way; it flies straight until somebody writes
+    // its Manoeuvre. Elevation, wind and date are the player's, not those of `spawn`.
     sim::Entity spawn_ai(sim::World& world, const Spawn& spawn);
 
     // The player's jet: who it is (invalid in a world without one), and its flight

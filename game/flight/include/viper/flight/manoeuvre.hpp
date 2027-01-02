@@ -1,12 +1,11 @@
 // What an AI pilot asks of its F-16, and the hands that do it: a lift direction, a load
 // factor and a throttle become stick and throttle, as the HOTAS gives them.
 //
-// The lift direction is a direction in the world, at right angles to the flight path, and not a
-// bank angle: bank has no meaning straight up or down, and a fight goes there.
+// The lift direction is a direction in the world, square to the flight path, and not a bank angle:
+// bank has no meaning straight up or down.
 //
-// An F-16 with this component is flown by the AI and does not hear the HOTAS; the one without is
-// the player's. Whoever decides writes it, as often as it likes; F16Vehicle follows it on every
-// tick.
+// An F-16 with this component is flown by it and does not hear the HOTAS; the one without is the
+// player's. F16Vehicle follows it on every tick, however seldom it is written.
 #pragma once
 
 #include <viper/fm/f16.hpp>
@@ -32,7 +31,7 @@ struct Manoeuvre {
     double load = 1.0;      // g along it
     double throttle = 0.0;  // as fm::Controls
     // Never on its back: the lift stays above the horizon, and the jet pushes over with less than
-    // 1 g instead. Without it the whole circle is used, as a fight needs.
+    // 1 g instead. False: the whole circle.
     bool upright = true;
     bool gear_down = false;
     bool speed_brake = false;

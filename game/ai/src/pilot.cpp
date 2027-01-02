@@ -60,9 +60,8 @@ void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematic
          const Flying& now, const world::Environment& env, const PilotData& d) {
     const double speed = std::max(sim::norm(k.velocity), 1.0);
     const double steepest = dm::sin(c.steepest);
-    // No climb without g to spare, which means speed for its weight, and with still fewer it goes
-    // down to get some. Where the ground is in the way it does not do that, but climb over it
-    // without them it cannot either.
+    // It climbs only with g to spare, which means speed for its weight, and with too few it goes
+    // down to get some. Ground in the way keeps it from going down, but cannot make it climb then.
     const double spare =
         std::clamp((now.most_load - d.climb_none) / (d.climb_full - d.climb_none), -0.5, 1.0);
     const double most = steepest * spare * speed;
@@ -72,8 +71,8 @@ void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematic
     const double climb = std::clamp(
         std::max(std::min(to_altitude, most), std::min(over_ground, std::max(most, 0.0))) / speed,
         -steepest, steepest);
-    // turn_towards() turns in proportion to what is missing: a turn that goes on has to aim ahead.
-    // And never past abeam: the shortest way to what lies behind is not a level one.
+    // turn_towards() turns in proportion to the error, so a steady turn has to aim ahead. Never
+    // past abeam: the shortest way to what lies behind is not level.
     constexpr double kMostAside = 1.2;  // rad
     const double aim = dm::wrap_pi(c.track + c.side / speed * d.turn_time - now.track);
     const double track = now.track + std::clamp(aim, -kMostAside, kMostAside);
@@ -168,8 +167,8 @@ Course route(Pilot& p, avionics::NavigationState& nav, const world::Kinematics& 
     if (p.arrived) {
         c = circle(p, nav, k, now, ground_speed, d);
     } else {
-        // Back to the line at an angle, but not before the jet points roughly along it: otherwise
-        // it might turn the long way round.
+        // Back to the line at an angle, but only once the jet points roughly along it: else it
+        // might turn the long way round.
         const double off = dm::wrap_pi(at.course - now.track);
         const double back = dm::atan2(at.across - p.side, ground_speed * d.route_time);
         c.track = at.course - std::clamp(back, -d.route_intercept, d.route_intercept) *
@@ -204,7 +203,7 @@ void begin_route(Pilot& p, const world::Kinematics& k, double side, const world:
     p.arrived = false;
 }
 
-// The lead as long as there is somebody to follow, else null.
+// Null when the lead is gone.
 const world::Kinematics* lead_of(const sim::Ecs& ecs, const Following& f) {
     constexpr double kStanding = 30.0;  // m/s
     const sim::Entity lead = ecs.find(f.lead);
@@ -216,7 +215,7 @@ const world::Kinematics* lead_of(const sim::Ecs& ecs, const Following& f) {
     return sim::norm(k.velocity) > kStanding ? &k : nullptr;
 }
 
-// Whose lead is gone takes his place, if he followed somebody himself.
+// Takes the place of a lead who is gone, if that one followed somebody.
 bool follow_next(const sim::Ecs& ecs, Following& f) {
     const sim::Entity lead = ecs.find(f.lead);
     if (lead.is_null() || !ecs.has<Following>(lead)) {

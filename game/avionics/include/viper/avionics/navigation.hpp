@@ -2,7 +2,7 @@
 // guides to. That is changed by command (world/ids.hpp, kSteerpoint), so a recording has it.
 //
 // State: an entity of its own (NavigationState), linked to its platform by SimId. A jet
-// without a route has none, so worlds without routes hash as before.
+// without a route has none.
 #pragma once
 
 #include <viper/mission/route.hpp>

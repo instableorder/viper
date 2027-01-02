@@ -40,14 +40,13 @@ struct Start {
     // of it.
     double geoid_undulation = 0.0;
     std::optional<Setup> bandit;
-    // AI pilots with the same jet, fuel and stores, who follow the player in a wedge: 2 on the
-    // left, 3 on the right and 4 outside 3, whom he follows (data/ai/formations.csv). When the
-    // player is gone they fly the route. Only with a start in the air: on the runway there are
-    // none, until they can take off.
+    // AI pilots with the same jet, fuel and stores, who follow the player in a wedge
+    // (data/ai/formations.csv) and fly the route when the player is gone. None with a start on the
+    // runway: they cannot take off yet.
     int wingmen = 0;
     mission::Route route;  // loaded into the jet; may be empty
-    // The steerpoint one is guided to at first, from 1. Nullopt: the first one, or on the ground,
-    // where one stands at that already, the second.
+    // The steerpoint selected at first, from 1. Nullopt: the first, or on the ground, where one
+    // stands at that already, the second.
     std::optional<int> steerpoint;
     // How long before this start the route began, s: its timetable counts from there.
     double flown_s = 0.0;

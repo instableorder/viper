@@ -21,7 +21,7 @@ struct OnLeg {
     double length = 0.0;      // m
 };
 
-// A leg between two steerpoints at the same place is flown, wherever the jet is.
+// A leg between two steerpoints at the same place counts as flown.
 [[nodiscard]] OnLeg on_leg(const sim::Vec3& ecef, const Place& from, const Place& to) noexcept;
 
 // How far before a steerpoint to begin the turn by `angle` (rad) onto the next leg, m. It leads

@@ -2,9 +2,8 @@
 // knows nothing of what the pilot is about.
 //
 // Each time it works out the way out: the jet goes on for a moment as it does now, rolls upright,
-// pulls as hard as it can and climbs away, over the terrain there is. Comes that closer to the
-// ground than the floor, it takes the jet and flies just that, until there is room again to go
-// straight on for a while.
+// pulls as hard as it can and climbs away over the terrain. If that comes closer to the ground than
+// the floor, it takes the jet and flies just that, until going straight on for a while is safe.
 #pragma once
 
 #include <viper/fm/f16.hpp>

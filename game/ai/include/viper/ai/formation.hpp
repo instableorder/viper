@@ -1,11 +1,10 @@
 // Flying with a lead: the places of a formation, and how a wingman keeps one.
 //
-// The place turns with the lead. He flies a circle at every moment, also in a loop, and the place
-// lies back along it, so that a wingman who is there flies as he does. In a hard turn towards the
-// wingman's side it moves over behind the lead: on the inside nobody could stay.
+// The place lies back along the circle the lead flies at every moment, also in a loop. In a hard
+// turn towards the wingman's side it moves over behind the lead: nobody could stay on the inside.
 //
-// From far away a wingman flies to where the place will be; nearer it is their velocity that is
-// matched, with so much closure as they can still brake.
+// From far away a wingman flies to where the place will be. Near it they match its velocity, with
+// as much closure as they can still brake.
 #pragma once
 
 #include <viper/sim/ecs.hpp>
@@ -33,11 +32,11 @@ struct Member {
     int follows = 1;  // a number before their own
     Slot slot;
 };
-// Of numbers 2 to 4. Throws std::runtime_error if the file has no such formation, or lacks or
-// misplaces one of them.
+// Numbers 2 to 4.
 using Formation = std::array<Member, kMostInFlight - 1>;
 // Where a number is from number 1, in straight flight.
 [[nodiscard]] Slot from_first(const Formation& formation, int number) noexcept;
+// Throws std::runtime_error if the file has no such formation, or lacks or misplaces a number.
 [[nodiscard]] Formation load_formation(const std::filesystem::path& csv, std::string_view name);
 
 // How a jet moves, as another pilot sees it.
@@ -47,7 +46,7 @@ struct Motion {
     sim::Vec3 acceleration{};
 };
 
-// Of a pilot with Task::Follow: whom, and what they have seen of them.
+// Whom a pilot with Task::Follow follows, where, and what they have seen of them.
 struct Following {
     static constexpr sim::ComponentId kComponentId = world::component::kFollowing;
     static constexpr std::string_view kComponentName = "ai.Following";
@@ -85,11 +84,11 @@ struct FormationData {        // data/ai/f16_pilot.csv, the keys that begin with
     double turn = 0.0;        // m/s^2, the same across it
     double closure = 0.0;     // m/s, the most
     double match = 0.0;       // s, to get the velocity wanted
-    double near = 0.0;        // m from the place: closer only velocities are matched
+    double near = 0.0;        // m from the place: closer, only velocities are matched
     double far = 0.0;         // m: from here on straight to the place
     double slower = 0.0;      // m/s, how much faster or slower than the lead the place may move
-    double cross_from = 0.0;  // rad/s: the lead turns so fast towards the wingman's side that the
-    double cross_to = 0.0;    // place begins to move over, and has
+    double cross_from = 0.0;  // rad/s of the lead towards the wingman's side: the place begins
+    double cross_to = 0.0;    // to move over, and has moved
     double over = 0.0;        // how far to the other side, as a share of `right`
     double load = 0.0;        // g more than the lead, the most
     double reserve = 0.0;     // g it could pull: so many it keeps while the lead turns hard
