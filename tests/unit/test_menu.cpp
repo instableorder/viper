@@ -114,6 +114,20 @@ VIPER_TEST("menu: the pause menu begins at Resume, and Esc is Resume") {
     CHECK(rig.press({kEnter}) == Choice::Resume);
 }
 
+VIPER_TEST("menu: after a crash the pause menu says so, and only then") {
+    Rig rig;
+    rig.menu.show_pause("18:42", "12:27", true);
+    (void)rig.ui.context->Update();
+    CHECK(rig.text_of(".logo .name") == "CRASHED" &&
+          rig.find("ribbon .label").front()->GetInnerRML() == "Watch on");
+    CHECK(rig.press({kEnter}) == Choice::Resume);
+    rig.menu.close();
+    rig.menu.show_pause("18:43", "12:28");
+    (void)rig.ui.context->Update();
+    CHECK(rig.text_of(".logo .name") == "PAUSED" &&
+          rig.find("ribbon .label").front()->GetInnerRML() == "Resume");
+}
+
 VIPER_TEST("menu: under the cover there is nothing to choose") {
     Rig rig;
     const viper::app::ScheduledFlight flight = Rig::offered()[2];

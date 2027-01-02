@@ -116,7 +116,8 @@ the same files. *Fly* begins on the runway or in the air at the selected steerpo
 Menus: without options, the game begins in the main menu. Options such as `--wind`, `--weather`, `--utc` or `--loadout`
 hold for the flights it offers; `--fly`, `--air`, `--fight`, `--load`, `--record` and `--acmi` fly at once. In flight,
 <kbd>Esc</kbd> pauses: resume, controls, start again, the map, or end the flight and go back to the main menu. The mouse works them, and
-so do the arrows, <kbd>Enter</kbd> and <kbd>Esc</kbd>. The map: drag or arrows to pan, wheel or <kbd>+</kbd> and <kbd>-</kbd> to zoom. In the headset there are no menus yet.
+so do the arrows, <kbd>Enter</kbd> and <kbd>Esc</kbd>. The map: drag or arrows to pan, wheel or <kbd>+</kbd> and <kbd>-</kbd> to zoom. Who crashes sees it from outside,
+and after five seconds the same menu. In the headset there are no menus yet.
 
 Flying (default keyboard bindings): arrows stick, <kbd>Z</kbd>/<kbd>X</kbd>
 rudder, <kbd>Page Up</kbd>/<kbd>Page Down</kbd> throttle (military at 77 %,

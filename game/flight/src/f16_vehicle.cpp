@@ -1,6 +1,7 @@
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/flight/crash.hpp>
 #include <viper/flight/f16_vehicle.hpp>
 #include <viper/fm/f16_flcs.hpp>
 #include <viper/fm/table.hpp>
@@ -36,6 +37,14 @@ constexpr double kYawTrimLimit = 8.0;
 constexpr double kPitchBreakoutAft = 9.0 / fm::F16Flcs::kPitchForceAft;
 constexpr double kPitchBreakoutFwd = 9.0 / fm::F16Flcs::kPitchForceFwd;
 constexpr double kRollBreakout = 5.5 / fm::F16Flcs::kRollForce;
+
+// Shot down: nobody flies it any more. It rolls over and over and comes down.
+fm::Controls falling(bool gear_down) noexcept {
+    fm::Controls c;
+    c.roll = 0.5;
+    c.gear_down = gear_down;
+    return c;
+}
 
 // The flight model reads the stick as force (the F-16's side stick barely
 // moves), which is right for force-sensing sticks (the default). On a stick
@@ -185,6 +194,7 @@ struct F16Vehicle::Tunings {
     fm::Table1 skin_by_mach;   // skin heat by Mach number
     std::map<std::string, double> body;
     world::DecoyData decoys;
+    CrashData crash;
 };
 
 F16Vehicle::F16Vehicle(sim::World& world, const std::filesystem::path& data_dir,
@@ -200,11 +210,13 @@ F16Vehicle::F16Vehicle(sim::World& world, const std::filesystem::path& data_dir,
     tunings_->skin_by_mach = fm::load_table1(world_dir / "signature_jet_skin.csv");
     tunings_->body = fm::load_constants(world_dir / "signature_jet_body.csv");
     tunings_->decoys = world::DecoyData::load(world_dir);
+    tunings_->crash = CrashData::load(data_dir / "fm" / "estimated" / "f16_crash.csv");
     ecs.register_component<PilotControls>();
     ecs.register_component<FmState>();
     ecs.register_component<StoresControl>();
     ecs.register_component<Dispenser>();
     ecs.register_component<Manoeuvre>();
+    ecs.register_component<Crashed>();
 
     sim::Tunables& t = world.tunables();
     tunings_->pitch_trim_rate =
@@ -331,6 +343,24 @@ void F16Vehicle::publish(const fm::F16& model, world::Kinematics& k, world::Sign
     k.attitude = s.attitude;
     sig.heat = tunings_->heat_by_power(model.engine().power());
     sig.skin_heat = tunings_->skin_by_mach(model.flight_data(env_.atmosphere()).mach);
+}
+
+void F16Vehicle::wreck(Airframe& jet, FmState& st, world::Kinematics& kin, world::Signature& sig,
+                       world::Health& h) const {
+    constexpr double kLowest = 0.5;  // m: it does not stay in the ground
+    const sim::Vec3 position = jet.model->state().position;
+    sim::Vec3 up;
+    const double height = env_.ground().height_above(position, up);
+    jet.model->come_to_rest(position + up * std::max(kLowest - height, 0.0));
+    st.size = static_cast<std::uint32_t>(jet.model->save_state(st.values));
+    publish(*jet.model, kin, sig, true);
+    h.value = 0.0;
+    h.dead = 1;
+}
+
+double F16Vehicle::hull_depth(sim::SimId id) const {
+    const fm::BodyState& s = airframe(id).model->state();
+    return depth_of(s.position, s.attitude, env_.ground(), tunings_->crash);
 }
 
 void F16Vehicle::restore(sim::World& world) {
@@ -822,6 +852,9 @@ bool F16Vehicle::release(sim::World& world, bool ripple_step, std::uint32_t tota
     // The rail seeker (W10b P4) is refreshed first: the lock gate below reads
     // the state the cockpit shows, never one step old — the selection may have
     // moved since the last step (a release advanced it, a command moved it).
+    if (player_.dead) {
+        return false;
+    }
     update_rail_seeker(world);
     sim::Ecs& ecs = world.ecs();
     const std::uint32_t now = static_cast<std::uint32_t>(world.tick());
@@ -964,10 +997,14 @@ void F16Vehicle::step(sim::World& world) {
     const double yaw_rate = t.get(tunings_->yaw_trim_rate);
     const bool displacement = t.get(tunings_->displacement_stick) >= 0.5;
 
+    std::vector<sim::Entity> crashed;
     step_ripple(world);  // before the step, as a command would act at the tick's start
     world.ecs().each<PilotControls, FmState, world::Kinematics, world::Signature, world::Health>(
         [&](sim::Entity e, PilotControls& pc, FmState& st, world::Kinematics& kin,
             world::Signature& sig, world::Health& h) {
+            if (world.ecs().has<Crashed>(e)) {
+                return;
+            }
             Airframe& jet = airframe(world.ecs().sim_id(e));
             const auto held = [&](std::size_t a) { return pc.held[a] != 0 ? 1.0 : 0.0; };
             pc.pitch_trim = std::clamp(
@@ -1018,6 +1055,11 @@ void F16Vehicle::step(sim::World& world) {
             c.speed_brake = pc.speed_brake;
             c.gear_down = pc.gear_down;
             c.nosewheel_steering = pc.nosewheel_steering;
+            if (h.dead != 0) {
+                c = falling(pc.gear_down);
+                jet.model->set_fuel(0.0);
+            }
+            const bool was_on_wheels = jet.model->on_wheels();
             const bool was_failed = jet.model->failed();
             jet.model->step(c, env_.ground(), env_.atmosphere());
             if (jet.model->failed() && !was_failed) {
@@ -1028,21 +1070,25 @@ void F16Vehicle::step(sim::World& world) {
             }
             st.size = static_cast<std::uint32_t>(jet.model->save_state(st.values));
             publish(*jet.model, kin, sig, false);
-            // The jet's Health (W11): whatever takes its last Health ends the
-            // jet for now — one log per death (the rising edge of Airframe::dead,
-            // so a reload that restores a living Health clears it silently and
-            // a second death would log again), then the flag Flight::view()
-            // reads. What death does to the flight is the aircraft damage
-            // plan's business (docs/plans/W11-fuze-and-damage.md).
+            const fm::BodyState& now = jet.model->state();
+            if (crashes(now.position, now.velocity, now.attitude, jet.model->gear_position() >= 1.0,
+                        jet.model->on_wheels() && !was_on_wheels, env_.ground(), tunings_->crash)) {
+                wreck(jet, st, kin, sig, h);
+                crashed.push_back(e);
+            }
+            // Whatever takes the jet's last Health: one log per death (the rising edge of
+            // Airframe::dead, so a reload that restores a living Health clears it silently).
             const bool dead = h.dead != 0;
             if (dead && !jet.dead) {
-                VIPER_LOG_WARN("flight",
-                               "the jet's Health is dead at t = {:.2f} s: the aircraft is a "
-                               "wreck for now (the damage plan owns what death does)",
+                VIPER_LOG_WARN("flight", "jet {} {} at t = {:.2f} s", jet.id.value,
+                               crashed.empty() || crashed.back() != e ? "is shot down" : "crashes",
                                jet.model->time());
             }
             jet.dead = dead;
         });
+    for (const sim::Entity e : crashed) {
+        world.ecs().add<Crashed>(e, {.tick = world.tick()});
+    }
     // The pre-launch seeker (W10b P4) reads this tick's published pose and the
     // designations as they now stand. It refreshes on the Systems group's due
     // ticks only — the same divisor the in-flight seekers run at (review 160

@@ -67,6 +67,7 @@ Menu::Menu(Rml::Context& context, const std::filesystem::path& data,
     model.Bind("problem", &problem_);
     model.Bind("time", &time_);
     model.Bind("flown", &flown_);
+    model.Bind("crashed", &crashed_);
     model.Bind("loading", &loading_);
     model.Bind("loading_about", &loading_about_);
     model.Bind("has_map", &has_map_);
@@ -167,7 +168,8 @@ void Menu::show_main(std::string problem) {
     open(Screen::Main);
 }
 
-void Menu::show_pause(std::string time, std::string flown) {
+void Menu::show_pause(std::string time, std::string flown, bool crashed) {
+    crashed_ = crashed;
     time_ = std::move(time);
     flown_ = std::move(flown);
     open(Screen::Pause);

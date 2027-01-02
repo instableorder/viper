@@ -88,6 +88,17 @@ VIPER_TEST("chase camera: is behind and above, looks at the aircraft, and swings
     CHECK(looks_past_by(chase.camera()) < 0.01);
 }
 
+VIPER_TEST("chase camera: watches the player's own wreck, and goes on to the others from there") {
+    const std::array all{aircraft(1, fl::kind::kF16, 0.0), aircraft(4, fl::kind::kF16, 90.0)};
+    ChaseCamera chase;
+    chase.watch(1);
+    chase.follow(all, 0.016);
+    CHECK(chase.on() && near(std::remainder(chase.camera().heading_deg, 360.0), 0.0, 1e-6));
+    chase.step(all, 1, Step::Next);
+    chase.follow(all, 0.016);
+    CHECK(chase.on() && near(chase.camera().heading_deg, 90.0, 1e-6));
+}
+
 VIPER_TEST("chase camera: turns after the aircraft, and stops when it is gone") {
     std::array all{aircraft(4, fl::kind::kF16, 350.0)};
     ChaseCamera chase;

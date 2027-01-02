@@ -173,4 +173,12 @@ void F16::settle_on_ground(const Terrain& terrain, double throttle) {
     time_ = 0.0;
 }
 
+void F16::come_to_rest(const Vec3& position) {
+    s_.position = position;
+    s_.velocity = {};
+    s_.omega = to_body(s_.attitude, kEarthOmega);
+    specific_force_ = {0.0, 0.0, -kG0};
+    engine_.reset(0.0);
+}
+
 }  // namespace viper::fm

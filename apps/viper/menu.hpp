@@ -79,8 +79,8 @@ public:
 
     // `problem`: why the last flight could not begin, if it could not.
     void show_main(std::string problem = {});
-    // `time`: of the day, Z. `flown`: since the flight began.
-    void show_pause(std::string time, std::string flown);
+    // `time`: of the day, Z. `flown`: since the flight began. `crashed`: that is why it opens.
+    void show_pause(std::string time, std::string flown, bool crashed = false);
     // `flight`: which one begins, null if it is none of the menu's.
     void show_cover(const ScheduledFlight* flight);
     // Over the screen that is open. `route`: of the flight.
@@ -149,6 +149,7 @@ private:
     std::string problem_;
     std::string time_;
     std::string flown_;
+    bool crashed_ = false;
     std::string loading_;
     std::string loading_about_;
     bool has_map_ = false;

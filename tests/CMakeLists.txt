@@ -52,7 +52,7 @@ add_executable(viper_unit_tests
   unit/test_weather.cpp
   unit/test_bombs.cpp
   unit/test_world.cpp
-  "${PROJECT_SOURCE_DIR}/apps/viper/flights.cpp" unit/test_chase_camera.cpp
+  "${PROJECT_SOURCE_DIR}/apps/viper/flights.cpp" unit/test_chase_camera.cpp unit/test_crash.cpp
   "${PROJECT_SOURCE_DIR}/apps/viper/chase_camera.cpp")
 target_include_directories(viper_unit_tests PRIVATE "${PROJECT_SOURCE_DIR}/apps/viper")
 target_link_libraries(viper_unit_tests PRIVATE viper::core viper::sim viper::fm viper::terrain viper::mission viper::asset viper::input

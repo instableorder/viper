@@ -14,13 +14,13 @@
 </head>
 <body data-model="menu" data-event-keydown="key(ev.key_identifier)">
     <div class="slab"/>
-    <div class="logo"><div class="name">PAUSED</div></div>
+    <div class="logo"><div class="name">{{crashed ? 'CRASHED' : 'PAUSED'}}</div></div>
     <div class="now">
         <div><span class="name">Time</span><span class="value">{{time}} Z</span></div>
         <div><span class="name">Flown</span><span class="value">{{flown}}</span></div>
     </div>
     <div class="ribbons">
-        <ribbon autofocus data-event-click="choose('resume')"><div class="tile"><div class="icon resume"/></div><div class="label">Resume</div></ribbon>
+        <ribbon autofocus data-event-click="choose('resume')"><div class="tile"><div class="icon resume"/></div><div class="label">{{crashed ? 'Watch on' : 'Resume'}}</div></ribbon>
         <ribbon data-if="has_map" data-event-click="choose('map')"><div class="tile"><div class="icon map"/></div><div class="label">Map</div></ribbon>
         <ribbon data-event-click="choose('controls')"><div class="tile"><div class="icon controls"/></div><div class="label">Controls</div></ribbon>
         <ribbon data-event-click="choose('again')"><div class="tile"><div class="icon again"/></div><div class="label">Start again</div></ribbon>
