@@ -238,10 +238,10 @@ RunwayData RunwayData::load(const std::map<std::string, double>& pilot) {
 }
 
 bool take_off(Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k, const fm::FlightData& air,
-              const Field& field, const Motion* before, const RunwayData& d) {
+              const Field& field, const std::optional<Motion>& before, const RunwayData& d) {
     constexpr double kBraking = -1.0;  // m/s^2
     const double height = field.height(k.ecef);
-    const bool clear = before == nullptr || !on_ground(field.env, before->ecef);
+    const bool clear = !before || !on_ground(field.env, before->ecef);
     const double ahead =
         clear ? 0.0 : field.line.where(before->ecef).along - field.line.where(k.ecef).along;
     const bool before_goes = !clear && sim::dot(before->acceleration, field.line.along) > kBraking;

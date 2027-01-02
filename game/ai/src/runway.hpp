@@ -27,10 +27,10 @@ struct Field {
 };
 
 // False when it is over: the jet flies as usual again. `before`: the one who takes off before
-// them, null if there is none.
+// them, if there is one.
 [[nodiscard]] bool take_off(Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k,
-                            const fm::FlightData& air, const Field& field, const Motion* before,
-                            const RunwayData& d);
+                            const fm::FlightData& air, const Field& field,
+                            const std::optional<Motion>& before, const RunwayData& d);
 
 // `waiting`: how many circle who land before them. Returns a course while circling, else it has
 // written the Manoeuvre itself.

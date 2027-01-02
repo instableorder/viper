@@ -89,9 +89,9 @@ Motion place_of(const Motion& lead, const Slot& slot, const sim::Vec3& up, const
     return {lead.ecef + from, lead.velocity + swing, lead.acceleration + sim::cross(turn, swing)};
 }
 
-void look_at_lead(Following& f, const world::Kinematics& lead) {
+void look_at_lead(Following& f, const Motion& lead) {
     std::shift_left(f.motion.begin(), f.motion.end(), 1);
-    f.motion.back() = motion_of(lead);
+    f.motion.back() = lead;
     f.seen = std::min<std::uint32_t>(f.seen + 1, Following::kMostSeen);
 }
 
