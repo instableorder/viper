@@ -773,7 +773,7 @@ VIPER_TEST("tracks: only scoring, ACMI, sensors and tests read Track::truth") {
     const std::filesystem::path root{VIPER_SOURCE_DIR};
     const std::vector<std::string> allowed{"engine/sim/include/viper/sim/track.hpp",
                                            "engine/sim/src/track.cpp",
-                                           "game/avionics/src/radar.cpp"};
+                                           "game/avionics/src/radar.cpp", "game/ai/src/senses.cpp"};
     try {
         for (const char* top : {"engine", "game", "apps"}) {
             for (const auto& entry : std::filesystem::recursive_directory_iterator(root / top)) {

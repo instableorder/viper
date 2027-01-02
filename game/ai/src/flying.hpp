@@ -40,6 +40,9 @@ struct Flying {
 
 [[nodiscard]] double level_size(double north, double east);
 
+// m/s over the ground, at least 1.
+[[nodiscard]] double level_speed(const world::Kinematics& k, const Flying& now);
+
 // m/s^2 across the flight path in a level turn with this bank.
 [[nodiscard]] double side_of(double bank);
 
@@ -69,8 +72,9 @@ void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematic
          const Flying& now, const world::Environment& env, const PilotData& d);
 
 // Task::Follow (formation.cpp): first a look at the lead, once for each decision.
-void look_at_lead(Following& f, const Motion& lead);
-void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k,
-            const Flying& now, const world::Environment& env, const PilotData& data);
+void look_at_lead(Following& f, const Contact& lead, const FollowData& d);
+void follow(const Following& f, const Contact& lead, Pilot& p, flight::Manoeuvre& m,
+            const world::Kinematics& k, const Flying& now, const world::Environment& env,
+            const PilotData& data);
 
 }  // namespace viper::ai

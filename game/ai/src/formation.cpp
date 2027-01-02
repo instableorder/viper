@@ -89,10 +89,40 @@ Motion place_of(const Motion& lead, const Slot& slot, const sim::Vec3& up, const
     return {lead.ecef + from, lead.velocity + swing, lead.acceleration + sim::cross(turn, swing)};
 }
 
-void look_at_lead(Following& f, const Motion& lead) {
+namespace {
+
+void remember(Following& f, const Motion& lead) {
     std::shift_left(f.motion.begin(), f.motion.end(), 1);
     f.motion.back() = lead;
     f.seen = std::min<std::uint32_t>(f.seen + 1, Following::kMostSeen);
+}
+
+// On along the same circle.
+Motion flown_on(const Motion& m, double seconds) {
+    const double speed = std::max(sim::norm(m.velocity), 1.0);
+    const sim::Vec3 turn = sim::cross(m.velocity, m.acceleration) / (speed * speed);
+    return {m.ecef + m.velocity * seconds + m.acceleration * (0.5 * seconds * seconds),
+            m.velocity + m.acceleration * seconds,
+            m.acceleration + sim::cross(turn, m.acceleration) * seconds};
+}
+
+}  // namespace
+
+void look_at_lead(Following& f, const Contact& lead, const FollowData& d) {
+    const bool never_seen = f.seen == 0 && !f.blind;
+    f.other = lead.seen == f.blind ? f.other + 1 : 0;
+    const double wait = f.blind ? d.visual_after : d.blind_after;
+    if ((never_seen && !lead.seen) || f.other * kThinkSeconds > wait) {
+        f.blind = !f.blind;
+        f.other = 0;
+    }
+    if (lead.seen) {
+        remember(f, lead.motion);
+    } else if (f.blind) {
+        f.seen = 0;
+    } else {
+        remember(f, flown_on(f.motion.back(), kThinkSeconds));
+    }
 }
 
 namespace {
@@ -181,10 +211,37 @@ double most_load(double lead_load, double faster, const Flying& now, const Follo
     return std::min(allowed, d.load_share * now.most_load);
 }
 
+// Blind: to a place behind and above where the lead must be.
+Course search(const Contact& contact, const Pilot& p, const world::Kinematics& k, const Flying& now,
+              const world::Environment& env, const PilotData& data) {
+    const FollowData& d = data.follow;
+    const Motion& lead = contact.motion;
+    const auto level = [&now](const sim::Vec3& v) { return v - now.up * sim::dot(v, now.up); };
+    const sim::Vec3 velocity = level(lead.velocity);
+    const sim::Vec3 ahead = velocity / std::max(sim::norm(velocity), 1.0);
+    const sim::Vec3 missing = level(lead.ecef - ahead * d.blind_trail - k.ecef);
+    const double away = std::max(sim::norm(missing), 1.0);
+    const sim::Vec3 wanted =
+        velocity + missing / away * std::min(away / d.blind_time, d.blind_closure);
+    const double too_slow =
+        (data.slowest - now.calibrated) * now.speed / std::max(now.calibrated, 1.0);
+    return {.track = dm::atan2(sim::dot(wanted, now.ned.east), sim::dot(wanted, now.ned.north)),
+            .altitude = sim::geo::to_geodetic(lead.ecef).height.si() -
+                        env.atmosphere().geoid_undulation +
+                        d.blind_above * (p.number - contact.number),
+            .steepest = data.route_climb_angle,
+            .slow = std::max(sim::norm(wanted) - level_speed(k, now), too_slow)};
+}
+
 }  // namespace
 
-void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kinematics& k,
-            const Flying& now, const world::Environment& env, const PilotData& data) {
+void follow(const Following& f, const Contact& contact, Pilot& p, flight::Manoeuvre& m,
+            const world::Kinematics& k, const Flying& now, const world::Environment& env,
+            const PilotData& data) {
+    if (f.blind) {
+        fly(search(contact, p, k, now, env, data), p, m, k, now, env, data);
+        return;
+    }
     const FollowData& d = data.follow;
     const Motion lead = seen_late(f, d.reaction);
     const Motion place = place_of(lead, f.slot, now.up, d);

@@ -1,6 +1,11 @@
 #include "senses.hpp"
 
+#include <viper/core/dmath.hpp>
 #include <viper/flight/flight.hpp>
+#include <viper/fm/table.hpp>
+#include <viper/sim/tick.hpp>
+#include <viper/sim/track.hpp>
+#include <viper/sim/units.hpp>
 #include <viper/world/components.hpp>
 
 #include <algorithm>
@@ -8,21 +13,173 @@
 
 namespace viper::ai {
 
+namespace dm = core::dm;
+
 namespace {
 
 bool dead(const sim::Ecs& ecs, sim::Entity e) {
     return ecs.has<world::Health>(e) && ecs.get<world::Health>(e).dead != 0;
 }
 
-Contact contact_of(const sim::Ecs& ecs, sim::Entity e, const world::Environment& env) {
+// Whom a pilot follows in the end: the same for all of a flight.
+sim::SimId first_of_flight(const sim::Ecs& ecs, sim::SimId id) {
+    for (int i = 0; i < kMostInFlight; ++i) {
+        const sim::Entity e = ecs.find(id);
+        if (e.is_null() || !ecs.has<Following>(e)) {
+            break;
+        }
+        id = ecs.get<Following>(e).lead;
+    }
+    return id;
+}
+
+// 0 in the dark to 1.
+double daylight_at(const sim::Vec3& ecef, const sim::World& world, const world::Environment& env,
+                   const SensesData& d) {
+    const double sun = dm::asin(-sim::dot(env.sun_direction(world), env.down(ecef)));
+    return std::clamp(1.0 + sun / d.dusk, 0.0, 1.0);
+}
+
+bool in_sight(const world::Kinematics& me, const world::Kinematics& other, double size,
+              bool friendly, bool noticed, double daylight, const world::Environment& env,
+              const SensesData& d) {
+    const sim::Vec3 away = other.ecef - me.ecef;
+    const double distance = std::max(sim::norm(away), 1.0);
+    const sim::Vec3 there = away / distance;
+    const sim::Vec3 nose = sim::rotate(other.attitude, {1.0, 0.0, 0.0});
+    const double aspect = dm::acos(std::clamp(-sim::dot(nose, there), -1.0, 1.0));
+    const double most =
+        seen_from(size, aspect, friendly, daylight, d) * (noticed ? d.watched : 1.0);
+    return distance < most &&
+           (friendly || !behind_own_jet(sim::rotate(sim::conjugate(me.attitude), there), d)) &&
+           env.line_of_sight(me.ecef, other.ecef);
+}
+
+// Somebody far from the nose, or nearly too far away, takes longer.
+bool notices(Senses& senses, const world::Kinematics& me, const world::Kinematics& other,
+             const SensesData& d) {
+    const sim::Vec3 away = other.ecef - me.ecef;
+    const double distance = sim::norm(away);
+    const sim::Vec3 nose = sim::rotate(me.attitude, {1.0, 0.0, 0.0});
+    const double ahead = sim::dot(nose, away) / std::max(distance, 1.0);
+    const double near = 1.0 - std::min(distance / d.side, 0.9);
+    const double seconds = d.notice * (2.0 - ahead) / near;
+    return senses.notice.next_double(0.0, 1.0) < kThinkSeconds / seconds;
+}
+
+// The tracks of one jet, at hand while it looks around.
+class TrackTable {
+public:
+    TrackTable(sim::World& world, sim::SimId platform, Senses& senses)
+        : ecs_(world.ecs()), platform_(platform), now_(world.tick()), senses_(senses) {}
+
+    // First: drops what is older than this, and finds the rest.
+    void open(double oldest) {
+        for (const sim::SensorKind sensor : {sim::SensorKind::Visual, sim::SensorKind::Datalink}) {
+            sim::drop_tracks(ecs_, platform_, sensor,
+                             [&](const sim::Track& t) { return age(t) > oldest; });
+        }
+        ecs_.each<sim::Track>([&](sim::Entity e, const sim::Track& t) {
+            if (t.platform == platform_) {
+                tracks_.push_back(e);
+            }
+        });
+    }
+
+    [[nodiscard]] sim::Track* find(sim::SensorKind sensor, sim::SimId who) const {
+        for (const sim::Entity e : tracks_) {
+            sim::Track& t = ecs_.get<sim::Track>(e);
+            if (t.sensor == sensor && t.truth == who) {
+                return &t;
+            }
+        }
+        return nullptr;
+    }
+
+    void write(sim::SensorKind sensor, sim::SimId who, const world::Kinematics& k) {
+        sim::Track* t = find(sensor, who);
+        if (t == nullptr) {
+            sim::Track made;
+            made.id = senses_.next_track++;
+            made.platform = platform_;
+            made.sensor = sensor;
+            made.truth = who;
+            tracks_.push_back(sim::create_track(ecs_, made));
+            t = &ecs_.get<sim::Track>(tracks_.back());
+        }
+        t->state = sim::TrackState::Firm;
+        t->last_seen = now_;
+        t->ecef = k.ecef;
+        t->velocity = k.velocity;
+        t->has_velocity = true;
+    }
+
+    [[nodiscard]] double age(const sim::Track& t) const { return sim::seconds(now_ - t.last_seen); }
+
+private:
+    sim::Ecs& ecs_;
+    sim::SimId platform_;
+    sim::Tick now_;
+    Senses& senses_;
+    std::vector<sim::Entity> tracks_;
+};
+
+// Looks for one aircraft and hears of it. Nothing if it is not known.
+std::optional<Contact> sense(const sim::Ecs& ecs, sim::Entity jet, sim::Entity other,
+                             Senses& senses, TrackTable& tracks, double daylight,
+                             const world::Environment& env, const SensesData& d) {
+    using sim::SensorKind;
     constexpr double kStanding = 30.0;  // m/s
-    const world::Kinematics& k = ecs.get<world::Kinematics>(e);
-    const bool stands = sim::norm(k.velocity) < kStanding && on_ground(env, k.ecef);
-    Contact c{.who = ecs.sim_id(e), .motion = motion_of(k), .out = stands || dead(ecs, e)};
-    if (ecs.has<Pilot>(e)) {
-        c.lands = ecs.get<Pilot>(e).task == Task::Land;
-    } else if (ecs.has<flight::PilotControls>(e)) {
-        c.gear_down = ecs.get<flight::PilotControls>(e).gear_down;
+    const sim::SimId who = ecs.sim_id(other);
+    const world::Kinematics& me = ecs.get<world::Kinematics>(jet);
+    const world::Kinematics& k = ecs.get<world::Kinematics>(other);
+    const bool friendly = first_of_flight(ecs, ecs.sim_id(jet)) == first_of_flight(ecs, who);
+    const bool lives = !dead(ecs, other);
+
+    const bool noticed = tracks.find(SensorKind::Visual, who) != nullptr;
+    const bool seen = in_sight(me, k, ecs.get<world::Signature>(other).size, friendly, noticed,
+                               daylight, env, d) &&
+                      (noticed || friendly || notices(senses, me, k, d));
+    if (seen) {
+        tracks.write(SensorKind::Visual, who, k);
+    }
+    if (friendly && lives) {
+        const sim::Track* const report = tracks.find(SensorKind::Datalink, who);
+        if (report == nullptr || tracks.age(*report) > d.datalink - 0.5 * kThinkSeconds) {
+            tracks.write(SensorKind::Datalink, who, k);
+        }
+    }
+
+    Contact c;
+    c.who = who;
+    c.seen = seen;
+    c.just_noticed = seen && !noticed;
+    c.enemy = ecs.get<world::Signature>(other).side != ecs.get<world::Signature>(jet).side;
+    c.friendly = friendly;
+    if (seen) {
+        c.motion = motion_of(k);
+    } else {
+        const sim::Track* const visual = tracks.find(SensorKind::Visual, who);
+        const sim::Track* const report = tracks.find(SensorKind::Datalink, who);
+        const sim::Track* const last =
+            visual == nullptr || (report != nullptr && report->last_seen > visual->last_seen)
+                ? report
+                : visual;
+        if (last == nullptr) {
+            return std::nullopt;
+        }
+        c.motion = {.ecef = last->ecef + last->velocity * tracks.age(*last),
+                    .velocity = last->velocity};
+    }
+    const bool stands = sim::norm(c.motion.velocity) < kStanding && on_ground(env, c.motion.ecef);
+    c.out = stands || (seen && !lives);
+    if (friendly && lives) {
+        if (ecs.has<Pilot>(other)) {
+            c.lands = ecs.get<Pilot>(other).task == Task::Land;
+            c.number = ecs.get<Pilot>(other).number;
+        } else if (ecs.has<flight::PilotControls>(other)) {
+            c.gear_down = ecs.get<flight::PilotControls>(other).gear_down;
+        }
     }
     return c;
 }
@@ -80,15 +237,62 @@ const Contact* Known::find(sim::SimId who) const noexcept {
     return it != aircraft.end() ? &*it : nullptr;
 }
 
-Known look_around(const sim::Ecs& ecs, sim::Entity jet, const world::Environment& env,
+SensesData SensesData::load(const std::map<std::string, double>& pilot) {
+    const auto get = [&pilot](const char* key) { return fm::constant(pilot, key); };
+    SensesData d;
+    d.side = get("eyes_side") * sim::kMetresPerNauticalMile;
+    d.nose = get("eyes_nose") * sim::kMetresPerNauticalMile;
+    d.size = get("eyes_size");
+    d.watched = get("eyes_watched");
+    d.lights = get("eyes_lights") * sim::kMetresPerNauticalMile;
+    d.dusk = get("eyes_dusk") * sim::kRadiansPerDegree;
+    d.down_nose = get("eyes_down_nose") * sim::kRadiansPerDegree;
+    d.down_side = get("eyes_down_side") * sim::kRadiansPerDegree;
+    d.down_tail = get("eyes_down_tail") * sim::kRadiansPerDegree;
+    d.notice = get("eyes_notice");
+    d.remember = get("eyes_remember");
+    d.datalink = get("datalink_every");
+    return d;
+}
+
+double seen_from(double size, double aspect, bool friendly, double daylight,
+                 const SensesData& d) noexcept {
+    const double by_day = (d.nose + (d.side - d.nose) * dm::sin(aspect)) * size / d.size;
+    return std::max(by_day * daylight, friendly ? d.lights : 0.0);
+}
+
+bool behind_own_jet(const sim::Vec3& body, const SensesData& d) noexcept {
+    const double off_nose = std::abs(dm::atan2(body.y, body.x));
+    const double down = dm::asin(std::clamp(body.z, -1.0, 1.0));
+    const double lowest =
+        off_nose < dm::kHalfPi
+            ? d.down_nose + (d.down_side - d.down_nose) * off_nose / dm::kHalfPi
+            : d.down_side + (d.down_tail - d.down_side) * (off_nose / dm::kHalfPi - 1.0);
+    return down > lowest;
+}
+
+Known look_around(sim::World& world, sim::Entity jet, const world::Environment& env,
                   const Field* field, const PilotData& d) {
-    Known known;
+    sim::Ecs& ecs = world.ecs();
+    std::vector<sim::Entity> others;
     ecs.each<world::Kinematics, world::Signature>(
         [&](sim::Entity e, const world::Kinematics&, const world::Signature& s) {
             if (e != jet && s.category == world::category::kAir) {
-                known.aircraft.push_back(contact_of(ecs, e, env));
+                others.push_back(e);
             }
         });
+    Senses& senses = ecs.get<Senses>(jet);
+    TrackTable tracks(world, ecs.sim_id(jet), senses);
+    tracks.open(d.senses.remember);
+    const double daylight = daylight_at(ecs.get<world::Kinematics>(jet).ecef, world, env, d.senses);
+
+    Known known;
+    for (const sim::Entity other : others) {
+        if (const std::optional<Contact> c =
+                sense(ecs, jet, other, senses, tracks, daylight, env, d.senses)) {
+            known.aircraft.push_back(*c);
+        }
+    }
     if (field != nullptr) {
         ask_tower(known, ecs, jet, *field, d);
     }

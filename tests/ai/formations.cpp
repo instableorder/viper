@@ -325,6 +325,10 @@ Report conflicts(const Options& o, bool both, std::uint32_t seed) {
                                ? range.flying.pilots.spawn(range.world, spawn)
                                : range.flying.session.flight.spawn_ai(range.world, spawn);
         }
+        // Of one flight, so that they know of each other: how soon strangers are noticed is not
+        // the business of this rule.
+        range.flying.pilots.follow(range.world, pair.jets[0], ecs.sim_id(pair.jets[1]), {});
+        ecs.get<ai::Pilot>(pair.jets[0]).task = ai::Task::Hold;
         pairs.push_back(pair);
     }
     for (sim::Tick t = 0; sim::seconds(t) < 2.0 * kMeet; ++t) {

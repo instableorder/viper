@@ -27,8 +27,9 @@ next; the FCR page and HUD draw from the tracks.
 `ai/` is the AI pilots. Ten times a second each decides where its jet should go and how fast
 (`pilot.hpp`): it holds a track, an altitude and a speed, flies the route in its own navigation
 computer and over the ground that is in the way, or follows a lead in its place of a formation
-(`formation.hpp`; the places are in `data/ai/formations.csv`). `traffic.hpp` keeps it apart from
-other aircraft. `steer.hpp` makes a lift direction and a load
+(`formation.hpp`; the places are in `data/ai/formations.csv`). Of other aircraft it knows only what
+`senses.hpp` tells it: what its eyes see, and the datalink of its own flight. What the pilots say on
+the radio is in `radio.hpp`. `traffic.hpp` keeps it apart from the aircraft it knows of. `steer.hpp` makes a lift direction and a load
 factor of that, and `ground.hpp` takes the jet if it would come too close to the ground. From there
 `flight/manoeuvre.hpp` takes them to the stick of an F-16 with the same flight model as the
 player's. `viper_ai_bench` (`tests/ai`) flies them without a window and says how well; `--acmi

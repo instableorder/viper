@@ -32,6 +32,11 @@ double level_size(double north, double east) {
     return std::sqrt(north * north + east * east);
 }
 
+double level_speed(const world::Kinematics& k, const Flying& now) {
+    return std::max(
+        level_size(sim::dot(k.velocity, now.ned.north), sim::dot(k.velocity, now.ned.east)), 1.0);
+}
+
 double side_of(double bank) {
     return fm::kG0 * dm::tan(bank);
 }

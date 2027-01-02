@@ -1,6 +1,6 @@
 // Id allocation for the combat modules: one place, so two modules never take
 // the same number. Component ids 8 to 15 belong to the testbed; the ECS holds
-// 64 (ecs.hpp), and 56 to 63 are free until the component space is widened.
+// 64 (ecs.hpp), and 60 to 63 are free until the component space is widened.
 #pragma once
 
 #include <viper/sim/command.hpp>
@@ -48,6 +48,9 @@ inline constexpr sim::ComponentId kBandit = 52;
 inline constexpr sim::ComponentId kBanditAi = 53;
 inline constexpr sim::ComponentId kPilot = 54;
 inline constexpr sim::ComponentId kFollowing = 55;
+// ai again, 56-59
+inline constexpr sim::ComponentId kSenses = 56;
+inline constexpr sim::ComponentId kRadio = 57;
 }  // namespace component
 
 // Game command types are kFirstGameCommand plus an offset. Flight owns
@@ -80,6 +83,7 @@ inline constexpr std::uint32_t kMunitionBase = 100;
 // together with the consumer.
 namespace rng {
 inline constexpr std::uint64_t kPurposeMunition = 0x4D554E49;  // weapons: a munition's stream
-}
+inline constexpr std::uint64_t kPurposeNotice = 0x45594553;    // ai: what a pilot notices
+}  // namespace rng
 
 }  // namespace viper::world

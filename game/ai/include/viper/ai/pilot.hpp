@@ -3,8 +3,8 @@
 // ground does. flight::Manoeuvre on the jet's entity takes the result to the stick.
 //
 // Tasks: hold a track, an altitude and a speed; fly the route in the jet's own navigation computer
-// (avionics/navigation.hpp); follow a lead (formation.hpp). They know their own jet, the ground and
-// how other aircraft move, for now exactly.
+// (avionics/navigation.hpp); follow a lead (formation.hpp). They know their own jet and the ground
+// exactly, and of other aircraft what senses.hpp tells them.
 //
 // Take-off and landing are in runway.hpp. A route that ends at the runway ends with a landing.
 //
@@ -17,6 +17,7 @@
 #include <viper/ai/formation.hpp>
 #include <viper/ai/ground.hpp>
 #include <viper/ai/runway.hpp>
+#include <viper/ai/senses.hpp>
 #include <viper/ai/traffic.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/mission/route.hpp>
@@ -104,6 +105,7 @@ struct PilotData {
     double route_cut = 0.0;          // m, how far from a steerpoint a turn may pass
     double route_roll = 0.0;         // s, by which a turn begins earlier, to roll into it
     double circle_bank = 0.0;        // rad
+    SensesData senses;
     FollowData follow;
     TrafficData traffic;
     RunwayData runway;

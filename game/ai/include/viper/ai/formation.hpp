@@ -5,6 +5,10 @@
 //
 // From far away a wingman flies to where the place will be. Near it they match its velocity, with
 // as much closure as they can still brake.
+//
+// Hidden for a moment, the lead flies on in their mind as he did. Not seen for longer, they are
+// blind: each goes to an altitude of its own above him, for they may not see each other either, and
+// stays some way behind where the datalink says he is, until they have seen him for a while.
 #pragma once
 
 #include <viper/ai/motion.hpp>
@@ -44,12 +48,14 @@ struct Following {
     static constexpr sim::ComponentId kComponentId = world::component::kFollowing;
     static constexpr std::string_view kComponentName = "ai.Following";
     static constexpr sim::Persistence kPersistence = sim::Persistence::Saved;
-    static constexpr std::uint32_t kVersion = 2;  // 2: gear_was_up
+    static constexpr std::uint32_t kVersion = 3;  // 3: blind
     static constexpr std::size_t kMostSeen = 10;  // decisions, a second
 
     sim::SimId lead;
     Slot slot;
     bool gear_was_up = false;                // the lead's, since they follow
+    bool blind = false;                      // does not see the lead
+    std::uint32_t other = 0;                 // decisions in a row that say the opposite
     std::uint32_t seen = 0;                  // of `motion`
     std::array<Motion, kMostSeen> motion{};  // the newest last
 
@@ -60,6 +66,8 @@ struct Following {
         v("right", s.slot.right);
         v("below", s.slot.below);
         v("gear_was_up", s.gear_was_up);
+        v("blind", s.blind);
+        v("other", s.other);
         v("seen", s.seen);
         for (auto& m : s.motion) {
             v("ecef", m.ecef);
@@ -95,6 +103,12 @@ struct FollowData {              // data/ai/f16_pilot.csv, the keys that begin w
     double load_share = 0.0;     // of the g the jet could pull
     double in_place = 0.0;       // m from the place: gentle hands
     double burner_until = 0.0;   // m/s faster than the lead: no more afterburner
+    double blind_after = 0.0;    // s without seeing the lead
+    double visual_after = 0.0;   // s of seeing him again
+    double blind_trail = 0.0;    // m behind him, when blind
+    double blind_above = 0.0;    // m above him, for each number between them
+    double blind_time = 0.0;     // s, time constant of the way there
+    double blind_closure = 0.0;  // m/s, the most on it
 };
 
 // Where the place is and how it moves.
