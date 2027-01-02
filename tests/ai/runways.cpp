@@ -188,18 +188,18 @@ double nearest_two(const Airfield& field, const std::vector<sim::Entity>& jets, 
     return nearest;
 }
 
-constexpr std::array<world::OnRunway, 4> kLineUp{
-    {{100.0, 0.0}, {60.0, -15.0}, {60.0, 15.0}, {20.0, 15.0}}};
-
 // Number 1 is flown by `lead`, a pilot of ours if empty.
-std::vector<sim::Entity> flight_of_four(Airfield& field, const ai::Formation& wedge,
-                                        bool lead_is_ai, bool on_ground) {
+std::vector<sim::Entity> flight_of_four(Airfield& field, const Options& o,
+                                        const ai::Formation& wedge, bool lead_is_ai,
+                                        bool on_ground) {
+    const ai::Formation begin =
+        on_ground ? ai::load_formation(o.data / "ai" / "formations.csv", "runway") : wedge;
     std::vector<sim::Entity> jets;
     for (int number = 1; number <= 4; ++number) {
         const auto i = static_cast<std::size_t>(number - 1);
-        const ai::Slot slot = ai::from_first(wedge, number);
+        const ai::Slot slot = ai::from_first(begin, number);
         const flight::Spawn spawn =
-            on_ground ? field.at(kLineUp[i], 0.0, 0.0, kCalm)
+            on_ground ? field.at({100.0 - slot.back, slot.right}, 0.0, 0.0, kCalm)
                       : field.at({-30000.0 - slot.back, slot.right}, 900.0, 330.0, kCalm);
         if (number == 1 && !lead_is_ai) {
             jets.push_back(field.flying.session.flight.spawn_ai(field.world, spawn));
@@ -219,7 +219,7 @@ std::vector<sim::Entity> flight_of_four(Airfield& field, const ai::Formation& we
 
 Report four_take_off(const Options& o, const ai::Formation& wedge) {
     Airfield field(o, kCalm);
-    const std::vector<sim::Entity> jets = flight_of_four(field, wedge, true, true);
+    const std::vector<sim::Entity> jets = flight_of_four(field, o, wedge, true, true);
     field.log_to(o.acmi.empty() ? "" : o.acmi + "four-take-off.acmi");
     const ai::FollowData data = ai::PilotData::load(o.data / "ai").follow;
     std::array<double, 4> airborne{};
@@ -262,7 +262,7 @@ Report four_take_off(const Options& o, const ai::Formation& wedge) {
 
 Report four_land(const Options& o, const ai::Formation& wedge) {
     Airfield field(o, kCalm);
-    const std::vector<sim::Entity> jets = flight_of_four(field, wedge, true, false);
+    const std::vector<sim::Entity> jets = flight_of_four(field, o, wedge, true, false);
     ai::Pilots::land(field.world, jets[0]);
     field.log_to(o.acmi.empty() ? "" : o.acmi + "four-land.acmi");
     std::array<double, 4> down{};
@@ -342,7 +342,7 @@ Report blocked(const Options& o) {
 // The lead breaks off: nobody follows; then goes again, and all do.
 Report lead_breaks_off(const Options& o, const ai::Formation& wedge) {
     Airfield field(o, kCalm);
-    const std::vector<sim::Entity> jets = flight_of_four(field, wedge, false, true);
+    const std::vector<sim::Entity> jets = flight_of_four(field, o, wedge, false, true);
     flight::Manoeuvre& m = field.world.ecs().get<flight::Manoeuvre>(jets[0]);
     m.way = flight::Way::Runway;
     m.line_from = field.line.ecef_of({0.0, 0.0});

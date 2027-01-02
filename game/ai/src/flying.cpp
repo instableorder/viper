@@ -64,16 +64,14 @@ double climb_for_ground(double wanted, double side, const world::Kinematics& k, 
 }
 
 void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_up, double brake_at,
-                  const PilotData& d) {
+                  const ThrottleData& d) {
     // Out when much too fast, in again when nearly done.
     constexpr double kBrakeIn = 0.2;  // of brake_at
     m.speed_brake = -slow > (m.speed_brake ? kBrakeIn * brake_at : brake_at);
-    const double throttle =
-        p.held_throttle + slow * d.throttle_gain - speeding_up * d.throttle_damping;
+    const double throttle = p.held_throttle + slow * d.gain - speeding_up * d.damping;
     m.throttle = std::clamp(throttle, 0.0, 1.0);
     if (throttle == m.throttle) {  // at a stop, more of it would only have to be taken back
-        p.held_throttle =
-            std::clamp(p.held_throttle + slow * d.throttle_integral * kThinkSeconds, 0.0, 1.0);
+        p.held_throttle = std::clamp(p.held_throttle + slow * d.integral * kThinkSeconds, 0.0, 1.0);
     }
 }
 
@@ -106,7 +104,7 @@ void fly(const Course& c, Pilot& p, flight::Manoeuvre& m, const world::Kinematic
     m.load = lift.load;
     m.upright = true;
 
-    set_throttle(m, p, c.slow, now.speeding_up, d.brake_at, d);
+    set_throttle(m, p, c.slow, now.speeding_up, d.brake_at, d.throttle);
 }
 
 }  // namespace viper::ai

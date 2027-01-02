@@ -268,7 +268,7 @@ void follow(const Following& f, const Contact& contact, Pilot& p, flight::Manoeu
     const double along = sim::dot(wanted, now.path) * (1.0 - wish.far) + wish.far_speed * wish.far;
     set_throttle(m, p, std::max(along - now.path_speed, too_slow),
                  now.speeding_up - sim::dot(with_place, now.path),
-                 calm ? d.brake_at : data.brake_at, data);
+                 calm ? d.brake_at : data.brake_at, data.throttle);
     if (lead_load > d.burner && faster < d.burner_until) {
         m.throttle = 1.0;
         m.speed_brake = false;

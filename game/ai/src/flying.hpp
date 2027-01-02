@@ -56,7 +56,7 @@ struct Flying {
 // Throttle and speed brake for a jet `slow` m/s too slow that speeds up by `speeding_up` m/s^2 more
 // than it should. The brake comes out when it is `brake_at` m/s too fast.
 void set_throttle(flight::Manoeuvre& m, Pilot& p, double slow, double speeding_up, double brake_at,
-                  const PilotData& d);
+                  const ThrottleData& d);
 
 // Where a task wants the jet to go.
 struct Course {

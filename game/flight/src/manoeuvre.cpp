@@ -93,6 +93,9 @@ HandsData HandsData::load(const std::filesystem::path& csv, const fm::F16FlcsDat
     d.runway_climb = fm::constant(c, "stick_runway_climb");
     d.runway_flare = fm::constant(c, "stick_runway_flare");
     d.runway_climb_hold = fm::constant(c, "stick_runway_climb_hold");
+    d.runway_held_most = fm::constant(c, "stick_runway_held_most");
+    d.runway_forward = fm::constant(c, "stick_runway_forward");
+    d.runway_aft = fm::constant(c, "stick_runway_aft");
     d.runway_pitch = fm::constant(c, "stick_runway_pitch");
     d.runway_pitch_damping = fm::constant(c, "stick_runway_pitch_damping");
     d.runway_across = fm::constant(c, "stick_runway_across");
@@ -114,23 +117,21 @@ double past(double stick, double aft, double forward) noexcept {
 
 double pitch_stick(Manoeuvre& m, const HandsData& h, const fm::FlightData& air,
                    double dt) noexcept {
-    constexpr double kMostHeld = 0.3;
-    constexpr double kForward = -0.5;
-    constexpr double kAft = 0.9;
     const double damping = h.runway_pitch_damping * air.rates_dps.y;
     if (m.hold_pitch) {
         const double off = (m.pitch - air.pitch) * kDegPerRad;
-        return std::clamp(off * h.runway_pitch - damping, kForward, kAft);
+        return std::clamp(off * h.runway_pitch - damping, -h.runway_forward, h.runway_aft);
     }
     const double speed = std::max(air.ground_speed, 30.0);
     const auto path = [speed](double climb) {
         return core::dm::asin(std::clamp(climb / speed, -0.5, 0.5)) * kDegPerRad;
     };
     const double off = path(m.climb) - path(air.vertical_speed);
-    m.held_pitch = std::clamp(
-        m.held_pitch + (m.climb - air.vertical_speed) * h.runway_climb_hold * dt, 0.0, kMostHeld);
+    m.held_pitch =
+        std::clamp(m.held_pitch + (m.climb - air.vertical_speed) * h.runway_climb_hold * dt, 0.0,
+                   h.runway_held_most);
     return std::clamp(m.held_pitch + off * (m.flare ? h.runway_flare : h.runway_climb) - damping,
-                      kForward, kAft);
+                      -h.runway_forward, h.runway_aft);
 }
 
 Stick follow_runway(Manoeuvre& m, const HandsData& h, const fm::BodyState& jet,
