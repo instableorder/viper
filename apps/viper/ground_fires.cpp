@@ -43,6 +43,15 @@ std::vector<render::GroundFire> light_fires(std::span<const FirePlace> places,
     return fires;
 }
 
+render::GroundFire fire_at_wreck(const sim::Vec3& ecef, const world::Environment& environment) {
+    constexpr double kWidth = 12.0;  // m
+    const sim::Vec3 up = -environment.down(ecef);
+    return {.position = ecef - up * environment.height_above_ground(ecef),
+            .width = kWidth,
+            .soot = 1.0,
+            .wind = {}};
+}
+
 void blow_on(std::span<render::GroundFire> fires, const world::Environment& environment) {
     for (render::GroundFire& fire : fires) {
         fire.wind = environment.wind_ecef(fire.position);

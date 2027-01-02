@@ -12,6 +12,9 @@ keeps the flight model's whole dynamic state in a saved component, so
 snapshots, state hashes and replays cover the jet. The ground is flat at
 field elevation until the M4 terrain service; the HUD arrives in M5.
 
+A jet that hits the ground with its hull, or lands far too hard, is a wreck and stays there (`crash.hpp`; the limits are in
+`data/fm/estimated/f16_crash.csv`). One that is shot down falls.
+
 `mission/` holds routes: up to 25 steerpoints, their text file (`route.hpp`), and the
 course, distance, speed and time of each leg (`timetable.hpp`). A steerpoint may have a
 speed or a time; legs without a speed share the one that meets the next time. It knows

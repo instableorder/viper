@@ -113,6 +113,8 @@ public:
                       const Atmosphere& atm, double fuel_fraction = 1.0, double gamma = 0.0);
 
     void step(const Controls& controls, const Terrain& terrain, const Atmosphere& atm);
+    // Lies at this place from now on, the engine dead. Do not step() it any more.
+    void come_to_rest(const Vec3& position);
 
     [[nodiscard]] const BodyState& state() const noexcept { return s_; }
     [[nodiscard]] FlightData flight_data(const Atmosphere& atm) const;
@@ -126,6 +128,7 @@ public:
     [[nodiscard]] const F16Engine& engine() const noexcept { return engine_; }
     [[nodiscard]] double trim_throttle() const noexcept { return trim_throttle_; }
     [[nodiscard]] double gear_position() const noexcept { return gear_pos_; }
+    [[nodiscard]] bool on_wheels() const noexcept { return on_ground_; }
     [[nodiscard]] double fuel() const noexcept { return fuel_; }
     void set_fuel(double kg) noexcept { fuel_ = kg; }
     [[nodiscard]] double max_fuel() const noexcept { return data_->mass.fuel_max; }

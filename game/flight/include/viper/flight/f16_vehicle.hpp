@@ -86,6 +86,9 @@ public:
     // living Health clears it on the next step.
     [[nodiscard]] bool health_dead() const noexcept { return player_.dead; }
 
+    // How deep the hull of a jet is in the ground, m (crash.hpp); negative above it.
+    [[nodiscard]] double hull_depth(sim::SimId id) const;
+
     // Flight::arm: resolve the stores' weapons and remember where to spawn.
     void arm(sim::World& world, const weapons::WeaponLibrary& library, sim::EventBuffer* events,
              std::span<const StoreWeapon> replace);
@@ -122,6 +125,10 @@ private:
         // step() fires on the rising edge of this.
         bool dead = false;
     };
+
+    // The jet lies where it hit the ground, from now on.
+    void wreck(Airframe& jet, FmState& st, world::Kinematics& kin, world::Signature& sig,
+               world::Health& h) const;
 
     // The airframe of a jet that spawn() or restore() has seen.
     [[nodiscard]] Airframe& airframe(sim::SimId id) noexcept;

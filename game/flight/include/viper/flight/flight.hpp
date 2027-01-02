@@ -308,13 +308,12 @@ struct JetView {
     // both ticks are valid; impact_valid snaps to the newer tick.
     sim::Vec3 impact_point{};
     bool impact_valid = false;
-    // The jet's Health is dead: a burst took its last Health (W11). The jet
-    // is a wreck for now — what death does to the flight is the aircraft
-    // damage plan's business (docs/plans/W11-fuze-and-damage.md, "Damage").
+    // The jet's Health is dead: a burst took its last Health (W11), and it falls, or it crashed.
     // F16Vehicle::step watches the Health, logs the death once and keeps
     // this flag; a snapshot reload that restores a living Health clears it.
     // Snaps to the newer tick in lerp (copied from b, like the stores).
     bool dead = false;
+    bool crashed = false;  // it lies on the ground (crash.hpp)
 
     static JetView lerp(const JetView& a, const JetView& b, double t);
 };
@@ -364,6 +363,10 @@ public:
     // The player's own data (cockpit, HUD) and every entity to show, for
     // the presentation buffer.
     [[nodiscard]] JetView view(const sim::World& world) const;
+    // F16Vehicle::hull_depth.
+    [[nodiscard]] double hull_depth(sim::SimId id) const;
+    // Where aircraft lie on the ground that crashed there.
+    [[nodiscard]] static std::vector<sim::Vec3> wrecks(const sim::World& world);
     [[nodiscard]] std::vector<sim::EntityPose> entities(const sim::World& world) const;
     // The player's jet: who it is (invalid in a world without one), and its flight model.
     [[nodiscard]] sim::SimId player() const noexcept;

@@ -41,6 +41,14 @@ void ChaseCamera::step(std::span<const sim::EntityPose> entities, std::uint64_t 
     home();
 }
 
+void ChaseCamera::watch(std::uint64_t who) {
+    constexpr double kAway = 120.0;  // m, for the smoke
+    target_ = who;
+    settled_ = false;
+    home();
+    distance_ = kAway;
+}
+
 void ChaseCamera::orbit(double dx_px, double dy_px) {
     constexpr double kPerPixel = 0.3 * kDegree;
     around_ = std::remainder(around_ - dx_px * kPerPixel, 2.0 * std::numbers::pi);

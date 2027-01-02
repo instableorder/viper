@@ -19,6 +19,8 @@ public:
     enum class Step : std::uint8_t { Next, Previous };
     // To another aircraft than the player's; past the last or the first one, to none.
     void step(std::span<const sim::EntityPose> entities, std::uint64_t player, Step to);
+    // To this one, from some way off: the player's own jet when it has crashed.
+    void watch(std::uint64_t who);
     void stop() { target_ = 0; }
     [[nodiscard]] bool on() const noexcept { return target_ != 0; }
 

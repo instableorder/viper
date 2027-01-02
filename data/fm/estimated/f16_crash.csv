@@ -1,0 +1,18 @@
+# f16_crash: when a jet that touches the ground is a wreck. Hull points in body axes at the 0.35 c reference CG (x fwd, y right, z down). The nose is the radome tip of the TP-1538 three-view (https://ntrs.nasa.gov/citations/19800005879, figure 2), as in apps/viper/view.hpp; all other values are assumptions sized to the jet and to the gear of f16_gear.csv. The limits are generous on purpose, so that a rough landing is no crash
+key,value,unit,page,status,basis
+sink,6,m/s,,estimated,"wheels that touch down faster than this break (assumption); 3 degrees at 137 kt without a flare come to 3.7"
+depth,0.5,m,,estimated,"so deep a point of the hull may be with the gear down: a scraped tail or wingtip; landings of AI pilots come to 0.2"
+near,20,m,,estimated,"above the ground: higher, the hull is not looked at"
+nose_x,8.5,m,,estimated,tip of the radome
+nose_z,0.2,m,,estimated,(assumption)
+belly_x,3.5,m,,estimated,lip of the intake (assumption)
+belly_z,1.1,m,,estimated,(assumption)
+tail_x,-6.0,m,,estimated,end of the nozzle (assumption)
+tail_z,0.4,m,,estimated,(assumption)
+wing_x,-1.5,m,,estimated,rails at the wing tips (assumption)
+wing_y,4.7,m,,estimated,(assumption)
+wing_z,0.0,m,,estimated,(assumption)
+fin_x,-5.5,m,,estimated,top of the fin (assumption)
+fin_z,-3.1,m,,estimated,(assumption)
+canopy_x,4.5,m,,estimated,(assumption)
+canopy_z,-1.3,m,,estimated,(assumption)

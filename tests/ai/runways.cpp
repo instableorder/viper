@@ -87,6 +87,9 @@ struct Airfield : Range {
     [[nodiscard]] const ai::Pilot& pilot(sim::Entity e) const {
         return world.ecs().get<ai::Pilot>(e);
     }
+    [[nodiscard]] double hull_depth(sim::Entity e) const {
+        return flying.session.flight.hull_depth(world.ecs().sim_id(e));
+    }
     [[nodiscard]] double speed(sim::Entity e) const { return sim::norm(motion(e).velocity); }
 };
 
@@ -101,7 +104,7 @@ Report landing(const Options& o, const Weather& w) {
     bool down = false;
     bool around = false;
     double touch = 0.0, beside = 0.0, sink = 0.0, knots = 0.0, off = 0.0, lean = 0.0;
-    double bounced = 0.0;
+    double scraped = -1e9;  // m, how deep the hull came into the ground
     while (sim::seconds(field.world.tick()) < 420.0) {
         const double falling = -field.air(jet).vertical_speed;
         field.step();
@@ -118,8 +121,7 @@ Report landing(const Options& o, const Weather& w) {
         if (down) {
             off = std::max(off, std::abs(at.across));
             lean = std::max(lean, std::abs(air.roll) * kDegPerRad);
-            sim::Vec3 up;
-            bounced = std::max(bounced, kField.height_above(field.motion(jet).ecef, up) - 1.8);
+            scraped = std::max(scraped, field.hull_depth(jet));
         }
         if (down && field.speed(jet) < 0.3) {
             break;
@@ -128,7 +130,7 @@ Report landing(const Options& o, const Weather& w) {
     const double stands = field.line.where(field.motion(jet).ecef).along;
     Report report{std::format(
         "  {:22} {:6.0f} {:6.1f} {:6.1f} {:5.0f}  {:6.1f} {:5.1f} {:7.1f} {:7.0f} {:5.0f}\n",
-        w.name, touch, beside, sink, knots, off, lean, bounced, stands,
+        w.name, touch, beside, sink, knots, off, lean, scraped, stands,
         sim::seconds(field.world.tick()))};
     const std::string who = std::string("landing, ") + w.name + ": ";
     report.check(down && !around, who + "lands at the first attempt");
@@ -407,7 +409,7 @@ bool all_runways(const Options& o) {
     if (wanted(o, "landing")) {
         reports.push_back(std::async(std::launch::deferred, [] {
             return Report{
-                "landing                  touch beside sink m/s  kt  off m  lean bounce m  stands  "
+                "landing                  touch beside sink m/s  kt  off m  lean hull m    stands  "
                 "  s\n"};
         }));
     }

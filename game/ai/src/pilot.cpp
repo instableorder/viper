@@ -577,7 +577,8 @@ void Pilots::think(sim::World& world) const {
     const auto slot_tick = static_cast<std::uint32_t>(world.tick() % kThinkTicks);
     std::vector<sim::Entity> due;
     ecs.each<Pilot>([&](sim::Entity e, const Pilot& p) {
-        if (p.slot_tick == slot_tick && flight_.jet(ecs.sim_id(e)) != nullptr) {
+        const bool dead = ecs.has<world::Health>(e) && ecs.get<world::Health>(e).dead != 0;
+        if (!dead && p.slot_tick == slot_tick && flight_.jet(ecs.sim_id(e)) != nullptr) {
             due.push_back(e);
         }
     });

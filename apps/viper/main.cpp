@@ -1692,6 +1692,8 @@ int main(int argc, char** argv) {
     viper::app::ViewControl view;
     viper::app::ChaseCamera chase;
     std::optional<viper::app::ChaseCamera::Step> chase_step;  // V was pressed
+    std::optional<double> crashed_since;                      // s since the start of the app
+    bool crash_menu_shown = false;
     if (cockpit_eye) {
         view.design_eye = *cockpit_eye;
     }
@@ -1748,7 +1750,8 @@ int main(int argc, char** argv) {
         stop_flying();
         const auto flown = static_cast<int>(sim::seconds(world.tick()));
         menu->show_pause(sim::utc_text(jet.current().player.sim_days).substr(11, 5),
-                         std::format("{}:{:02}", flown / 60, flown % 60));
+                         std::format("{}:{:02}", flown / 60, flown % 60),
+                         jet.current().player.crashed);
     };
     const viper::app::ScheduledFlight* flown = nullptr;  // null: none of the menu's
     std::optional<viper::app::Departure> planned;        // the last one of the planner
@@ -2512,6 +2515,20 @@ int main(int argc, char** argv) {
             menu_was_in_front = in_front;
         }
         const double now_s = platform::seconds_since_start();
+        constexpr double kLook = 5.0;  // at the wreck, before the menu comes
+        if (!game || !jet.current().player.crashed) {
+            crashed_since.reset();
+            crash_menu_shown = false;
+        } else if (!crashed_since) {
+            crashed_since = now_s;
+            if (chase.on() || !view.free) {
+                view.centre();
+                chase.watch(jet.current().player.id.value);
+            }
+        } else if (menu && !menu_open() && !crash_menu_shown && now_s - *crashed_since > kLook) {
+            crash_menu_shown = true;
+            pause_flying();
+        }
         if (tour) {
             tour->step(window.sdl(), menu->screen(), now_s, frames);
             quit = quit || tour->stuck();
@@ -2736,6 +2753,10 @@ int main(int argc, char** argv) {
                     VIPER_LOG_INFO("app", "release refused: {}", flight::refusal_name(refusal));
                 }
                 last_refusal = refusal;
+                scene.fires.resize(o.fires.size());
+                for (const sim::Vec3& wreck : flight::Flight::wrecks(world)) {
+                    scene.fires.push_back(viper::app::fire_at_wreck(wreck, game->environment()));
+                }
                 viper::app::blow_on(scene.fires, game->environment());
             }
             const sim::Tick tick = world.tick();

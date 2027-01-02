@@ -184,6 +184,8 @@ void shoot_menus(Rml::Context& context, Camera& camera, const std::filesystem::p
     camera.shoot("main_menu-problem");
     menu.show_pause("18:42", "12:27");
     camera.shoot("pause");
+    menu.show_pause("18:44", "14:03", true);
+    camera.shoot("crashed");
     menu.show_cover(&schedule.back());
     camera.shoot("cover");
     menu.show_cover(nullptr);

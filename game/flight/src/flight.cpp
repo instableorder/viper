@@ -1,6 +1,8 @@
 #include <viper/core/dmath.hpp>
 #include <viper/core/log.hpp>
 #include <viper/core/profile.hpp>
+#include <viper/flight/bandit.hpp>
+#include <viper/flight/crash.hpp>
 #include <viper/flight/f16_vehicle.hpp>
 #include <viper/flight/flight.hpp>
 #include <viper/sim/components.hpp>
@@ -258,6 +260,23 @@ void Flight::populate(sim::World& world, const Spawn& spawn) {
     (void)f16_->spawn(world, spawn);
 }
 
+double Flight::hull_depth(sim::SimId id) const {
+    return f16_->hull_depth(id);
+}
+
+std::vector<sim::Vec3> Flight::wrecks(const sim::World& world) {
+    std::vector<sim::Vec3> places;
+    world.ecs().each<Crashed, world::Kinematics>(
+        [&](sim::Entity, const Crashed&, const world::Kinematics& k) { places.push_back(k.ecef); });
+    world.ecs().each<Bandit, world::Kinematics>(
+        [&](sim::Entity, const Bandit& b, const world::Kinematics& k) {
+            if (b.status == BanditStatus::Crashed) {
+                places.push_back(k.ecef);
+            }
+        });
+    return places;
+}
+
 std::vector<sim::EntityPose> Flight::entities(const sim::World& world) const {
     std::vector<sim::EntityPose> out;
     for (const sim::VehicleState& v : vehicles_->states(world)) {
@@ -303,6 +322,8 @@ JetView Flight::view(const sim::World& world) const {
     v.gear = jet.gear_position();
     v.stores = jet.stores().store;
     v.dead = f16_->health_dead();  // the Health watcher's flag (W11)
+    const sim::Entity me = world.ecs().find(player());
+    v.crashed = !me.is_null() && world.ecs().has<Crashed>(me);
     // The rail seeker (W10b P4): the selected station's pre-launch seeker, as
     // its last update left it (on Systems-due steps, at every release, and on
     // a snapshot load — W10b P4 review 160 m2/m6).
