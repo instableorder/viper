@@ -147,7 +147,7 @@ void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kin
     const FormationData& d = data.formation;
     // What they saw a moment ago, and where that has led meanwhile.
     const auto late = std::min<std::uint32_t>(
-        static_cast<std::uint32_t>(d.reaction / kThinkSeconds + 0.5), f.seen - 1);
+        static_cast<std::uint32_t>(std::floor(d.reaction / kThinkSeconds + 0.5)), f.seen - 1);
     Motion lead = f.motion[f.motion.size() - 1 - late];
     const double since = late * kThinkSeconds;
     lead.ecef += lead.velocity * since + lead.acceleration * (0.5 * since * since);

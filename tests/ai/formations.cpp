@@ -213,7 +213,7 @@ void figures(Reports& reports, const Options& o, const ai::Formation& wedge, boo
                 report.text += std::format("  {:5.0f}-{:5.0f}, {:5.1f} s", r.nearest / kFeet,
                                            r.farthest / kFeet, r.back);
             }
-            report.text += "\n";
+            report.text += '\n';
             for (std::size_t i = 0; i < rows.size(); ++i) {
                 const Row& r = rows[i];
                 const std::string who =
@@ -292,11 +292,11 @@ void rejoins(Reports& reports, const Options& o, const ai::Formation& wedge) {
 }
 
 // Pairs that would hit each other after 12 s, from all sides; `both` keep apart or one of them.
-Report conflicts(const Options& o, bool both) {
+Report conflicts(const Options& o, bool both, std::uint32_t seed) {
     constexpr int kPairs = 40;
     constexpr double kMeet = 12.0;   // s
     constexpr double kLeast = 50.0;  // ft
-    std::mt19937 random{11};
+    std::mt19937 random{seed};
     const auto between = [&random](double low, double high) {
         return low + (high - low) * static_cast<double>(random()) / 4294967296.0;
     };
@@ -309,7 +309,8 @@ Report conflicts(const Options& o, bool both) {
     std::vector<Pair> pairs;
     for (int i = 0; i < kPairs; ++i) {
         const double lat = 35.5 + 0.15 * (i % 10);
-        const double lon = -117.0 + 0.2 * (i / 10);
+        const int column = i / 10;
+        const double lon = -117.0 + 0.2 * column;
         Pair pair{};
         for (std::size_t j = 0; j < 2; ++j) {
             flight::Spawn spawn;
@@ -435,7 +436,7 @@ bool all_formations(const Options& o) {
     for (const bool both : {false, true}) {
         if (wanted(o, "conflicts")) {
             reports.push_back(
-                std::async(std::launch::async, [&o, both] { return conflicts(o, both); }));
+                std::async(std::launch::async, [&o, both] { return conflicts(o, both, 11); }));
         }
     }
     for (std::uint32_t seed = 12; seed < 14; ++seed) {
