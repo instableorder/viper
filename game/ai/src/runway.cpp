@@ -188,8 +188,8 @@ bool on_ground(const world::Environment& env, const sim::Vec3& ecef) {
     return env.height_above_ground(ecef) < kWithin;
 }
 
-Field::Field(const world::Runway& runway, const world::Environment& env)
-    : line(runway), env(env), elevation(-env.height_above_ground(line.begin)) {}
+Field::Field(const world::Runway& runway, const world::Environment& environment)
+    : line(runway), env(environment), elevation(-environment.height_above_ground(line.begin)) {}
 
 double Field::height(const sim::Vec3& ecef) const noexcept {
     return sim::geo::to_geodetic(ecef).height.si() - elevation;

@@ -21,7 +21,7 @@ struct Field {
     const world::Environment& env;
     double elevation = 0.0;  // m above the ellipsoid, at the first threshold
 
-    Field(const world::Runway& runway, const world::Environment& env);
+    Field(const world::Runway& runway, const world::Environment& environment);
     // m above the first threshold.
     [[nodiscard]] double height(const sim::Vec3& ecef) const noexcept;
 };
