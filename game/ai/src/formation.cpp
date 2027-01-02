@@ -120,19 +120,14 @@ Wish wish_of(const Motion& lead, const Motion& place, const sim::Vec3& from, con
     if (off > 1e-3) {
         matched += aside / off * std::min(climb_to(off, d.time, d.turn), d.closure);
     }
-    // Far: straight to where it will be, faster the farther ahead it is. To turn back to it, no
-    // slowing down.
-    constexpr double kMostLead = 2.5;     // s
-    constexpr double kCatchUp = 15.0;     // s
-    constexpr double kMostSlower = 40.0;  // m/s
+    // Far: straight to where it will be, faster the farther ahead it is.
+    constexpr double kMostLead = 2.5;  // s
+    constexpr double kCatchUp = 15.0;  // s
     const double lead_time = std::min(0.25 * distance / now.path_speed, kMostLead);
     const sim::Vec3 to_meeting = missing + place.velocity * lead_time;
     const sim::Vec3 meeting = to_meeting / std::max(sim::norm(to_meeting), 1e-6);
     const sim::Vec3 ahead = lead.velocity / lead_speed;
-    const double faster =
-        sim::dot(meeting, ahead) < -0.2
-            ? 0.0
-            : std::clamp(sim::dot(missing, ahead) / kCatchUp, -kMostSlower, d.closure);
+    const double faster = std::clamp(sim::dot(missing, ahead) / kCatchUp, -d.closure, d.closure);
     const double far_speed = lead_speed + faster;
     const double far = std::clamp((distance - d.near) / (d.far - d.near), 0.0, 1.0);
     return {matched * (1.0 - far) + meeting * (far_speed * far), far_speed, far};
@@ -185,12 +180,10 @@ sim::Vec3 missing_across(const sim::Vec3& wanted, const Flying& now) {
 
 // The most g to follow with: who pulls hard for every metre has no speed left.
 double most_load(double lead_load, double faster, const Flying& now, const FollowData& d) {
-    constexpr double kUsual = 2.5;      // g, always allowed
     constexpr double kForSpeed = 0.08;  // g for each m/s faster than the lead, less if slower
     constexpr double kLeast = 1.8;      // g, but never less
     constexpr double kOfMost = 0.9;     // of what the jet can give
-    const double allowed =
-        std::max(std::max(kUsual, lead_load + d.load) + faster * kForSpeed, kLeast);
+    const double allowed = std::max(lead_load + d.load + faster * kForSpeed, kLeast);
     return std::min(allowed, kOfMost * now.most_load);
 }
 
@@ -226,9 +219,8 @@ void follow(const Following& f, Pilot& p, flight::Manoeuvre& m, const world::Kin
     set_throttle(m, p, std::max(along - now.path_speed, too_slow),
                  now.speeding_up - sim::dot(with_place, now.path),
                  calm ? d.brake_at : data.brake_at, data);
-    constexpr double kFaster = 8.0;      // m/s faster than the lead is enough in place
-    constexpr double kFasterFar = 30.0;  // and this on the way there
-    if (lead_load > d.burner && faster < (in_place ? kFaster : kFasterFar)) {
+    constexpr double kFastEnough = 30.0;  // m/s faster than the lead
+    if (lead_load > d.burner && faster < kFastEnough) {
         m.throttle = 1.0;
         m.speed_brake = false;
     }
